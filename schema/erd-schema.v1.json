@@ -1,0 +1,400 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ERD Studio schema v1",
+  "description": "ERD 문서 전체",
+  "type": "object",
+  "properties": {
+    "dialect": {
+      "description": "대상 DBMS. 현재는 mysql만 지원",
+      "$ref": "#/$defs/Dialect",
+      "default": "mysql"
+    },
+    "format": {
+      "description": "항상 \"erd-schema\"",
+      "$ref": "#/$defs/Format"
+    },
+    "layout": {
+      "description": "테이블 이름 → 캔버스 좌표. 없으면 자동 배치한다",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Position"
+      }
+    },
+    "name": {
+      "description": "다이어그램 이름",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "relationships": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Relationship"
+      }
+    },
+    "tables": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Table"
+      }
+    },
+    "version": {
+      "description": "형식 버전. 현재 1",
+      "type": "integer",
+      "format": "uint32",
+      "minimum": 0
+    },
+    "view": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ViewSettings"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "format",
+    "version",
+    "tables"
+  ],
+  "$defs": {
+    "Cardinality": {
+      "type": "string",
+      "enum": [
+        "one-to-one",
+        "many-to-one"
+      ]
+    },
+    "Column": {
+      "type": "object",
+      "properties": {
+        "autoIncrement": {
+          "type": "boolean"
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "default": {
+          "description": "기본값 식 그대로. 예: \"CURRENT_TIMESTAMP\", \"'READY'\"",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logicalName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "nullable": {
+          "description": "NULL 허용 여부. 바커 표기의 `o`(true) / `*`(false). 기본 키 컬럼은 항상 false로 본다",
+          "type": "boolean",
+          "default": true
+        },
+        "pk": {
+          "description": "기본 키 여부. 바커 표기의 `#`",
+          "type": "boolean"
+        },
+        "type": {
+          "description": "MySQL 타입 문자열 그대로. 예: \"VARCHAR(255)\", \"ENUM('Y','N')\"",
+          "type": "string"
+        },
+        "unique": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "type"
+      ]
+    },
+    "Dialect": {
+      "type": "string",
+      "enum": [
+        "mysql"
+      ]
+    },
+    "Format": {
+      "type": "string",
+      "enum": [
+        "erd-schema"
+      ]
+    },
+    "HeaderColor": {
+      "type": "string",
+      "enum": [
+        "slate",
+        "blue",
+        "teal",
+        "green",
+        "amber",
+        "orange",
+        "rose",
+        "purple"
+      ]
+    },
+    "Index": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "name": {
+          "type": "string"
+        },
+        "unique": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "columns"
+      ]
+    },
+    "NameMode": {
+      "type": "string",
+      "enum": [
+        "logical",
+        "physical"
+      ]
+    },
+    "Optionality": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/Participation"
+        },
+        "to": {
+          "$ref": "#/$defs/Participation"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "Participation": {
+      "description": "바커 표기에서 관계선 절반의 모양: mandatory = 실선, optional = 점선",
+      "type": "string",
+      "enum": [
+        "mandatory",
+        "optional"
+      ]
+    },
+    "Position": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ]
+    },
+    "ReferentialAction": {
+      "type": "string",
+      "enum": [
+        "RESTRICT",
+        "CASCADE",
+        "SET NULL",
+        "NO ACTION",
+        "SET DEFAULT"
+      ]
+    },
+    "Relationship": {
+      "description": "관계. `from`이 FK를 가진 자식 쪽, `to`가 참조되는 부모 쪽이다",
+      "type": "object",
+      "properties": {
+        "cardinality": {
+          "$ref": "#/$defs/Cardinality"
+        },
+        "from": {
+          "$ref": "#/$defs/RelationshipEnd"
+        },
+        "identifying": {
+          "description": "식별 관계(FK가 자식 PK에 포함). 바커 표기의 UID 바",
+          "type": "boolean"
+        },
+        "onDelete": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReferentialAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "onUpdate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReferentialAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "optionality": {
+          "description": "바커 선택성. 생략하면 from은 FK 컬럼의 NOT NULL 여부로, to는 optional로 정한다",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Optionality"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "$ref": "#/$defs/RelationshipEnd"
+        }
+      },
+      "required": [
+        "from",
+        "to",
+        "cardinality"
+      ]
+    },
+    "RelationshipEnd": {
+      "type": "object",
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "table": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "table",
+        "columns"
+      ]
+    },
+    "Table": {
+      "type": "object",
+      "properties": {
+        "color": {
+          "description": "엔티티 헤더 색상 (업무 영역 구분용)",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HeaderColor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "columns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Column"
+          }
+        },
+        "comment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "indexes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Index"
+          }
+        },
+        "logicalName": {
+          "description": "논리명",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "물리명. 대소문자 구분 없이 중복 불가",
+          "type": "string"
+        },
+        "options": {
+          "description": "MySQL 테이블 옵션. DDL 내보내기 때 다시 출력한다",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TableOptions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "columns"
+      ]
+    },
+    "TableOptions": {
+      "type": "object",
+      "properties": {
+        "charset": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "collate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ViewSettings": {
+      "type": "object",
+      "properties": {
+        "nameMode": {
+          "description": "엔티티·컬럼 이름을 논리명과 물리명 중 무엇으로 보일지",
+          "$ref": "#/$defs/NameMode"
+        },
+        "showFkColumns": {
+          "description": "물리 보기에서 FK 컬럼을 카드에 보일지",
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "nameMode"
+      ]
+    }
+  }
+}

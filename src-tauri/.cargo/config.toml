@@ -1,0 +1,3 @@
+[env]
+# ts-rs가 TypeScript 타입을 내보낼 위치 (cargo test 실행 시 생성)
+TS_RS_EXPORT_DIR = { value = "../src/bindings", relative = true }

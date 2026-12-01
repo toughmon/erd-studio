@@ -1,0 +1,15 @@
+fn main() {
+    // 앱 커맨드도 capability로 허용해야만 화면에서 호출할 수 있게 한다.
+    // 새 커맨드를 추가하면 여기 목록과 capabilities/main.json에 함께 넣는다.
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "app_info",
+            "open_document",
+            "pick_import_file",
+            "acp_status",
+            "acp_import",
+            "acp_cancel",
+        ]),
+    ))
+    .expect("failed to run tauri-build");
+}

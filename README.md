@@ -1,0 +1,100 @@
+# ERD Studio
+
+사내용 오프라인 ERD 편집기. Tauri 2(Rust) + React 19 + TypeScript로 만들고 Windows·macOS에 배포한다.
+
+- 기준 DBMS: MySQL
+- 표기법: 바커(Barker)
+- 원칙: 앱(화면)은 네트워크를 쓰지 않고, 앱 권한은 필요한 만큼만 연다
+
+## 개발 환경
+
+| 도구    | 버전                                | 비고                                 |
+| ------- | ----------------------------------- | ------------------------------------ |
+| Node.js | 24                                  | npm 사용                             |
+| Rust    | stable (1.92 이상)                  | [rustup](https://rustup.rs)으로 설치 |
+| macOS   | Xcode Command Line Tools            | `xcode-select --install`             |
+| Windows | Microsoft C++ Build Tools, WebView2 | WebView2는 Windows 10·11에 기본 포함 |
+
+macOS 설치 파일은 Mac에서만, Windows 설치 파일은 Windows에서만 만들 수 있다.
+
+## 명령
+
+```bash
+npm install            # 의존성 설치
+npm run tauri dev      # 개발 실행 (창이 뜬다)
+npm run tauri build    # 설치 파일 생성 → src-tauri/target/release/bundle/
+
+npm run check          # 화면 코드 검사: lint, 타입, 테스트, 포맷
+npm run rust:check     # Rust 검사: fmt, clippy, 테스트
+cd src-tauri && cargo deny check   # Rust 의존성 취약점·라이선스 점검 (cargo install cargo-deny 필요)
+```
+
+## 폴더 구조
+
+```text
+├─ src/                      # 화면 (React)
+│  ├─ app/                   # 레이아웃, 툴바, 상태 표시줄
+│  ├─ canvas/                # 캔버스 (React Flow)
+│  ├─ panels/                # 테이블 목록, 속성 패널
+│  ├─ model/                 # 문서 상태(zustand)
+│  ├─ lib/ipc.ts             # Rust 커맨드 호출은 모두 여기를 거친다
+│  └─ bindings/              # [생성 파일] Rust 모델에서 만든 TypeScript 타입
+├─ src-tauri/                # 앱 코어 (Rust)
+│  ├─ src/model.rs           # ERD 문서 모델 (erd-schema v1) — 타입의 단일 기준
+│  ├─ src/validate.rs        # 외부에서 들어온 문서 검증
+│  ├─ src/files.rs           # 파일 크기 제한, 확장자 확인, 인코딩 변환(EUC-KR 등)
+│  ├─ src/commands.rs        # 화면에서 호출하는 IPC 커맨드
+│  ├─ capabilities/main.json # 화면에 허용한 권한 목록
+│  ├─ tauri.conf.json        # CSP, 창, 번들 설정
+│  └─ deny.toml              # 의존성 점검 규칙
+├─ schema/erd-schema.v1.json # [생성 파일] JSON 가져오기·ACP 결과 형식 (외부 공개용)
+└─ fixtures/json/            # 테스트용 예제 문서 (쇼핑몰 7개 테이블)
+```
+
+### 생성 파일
+
+`src/bindings/*.ts`와 `schema/erd-schema.v1.json`은 `src-tauri/src/model.rs`에서 만들어진다. 직접 고치지 말고 `model.rs`를 고친 뒤 `cd src-tauri && cargo test`를 실행한다. CI는 생성 파일이 최신인지 확인한다.
+
+## 보안 규칙
+
+1. **네트워크·셸 플러그인을 넣지 않는다.** `http`, `shell`, `opener` 등. 화면의 CSP는 `connect-src`를 IPC로만 허용한다. 외부 프로세스는 ACP 에이전트 하나만, Rust에 고정된 명령으로 실행한다.
+2. **새 Rust 커맨드는 두 곳에 등록해야 호출된다.** `src-tauri/build.rs`의 커맨드 목록과 `capabilities/main.json`의 `allow-<커맨드명>` 권한. 권한 추가는 보안 검토를 거친다.
+3. **화면이 파일 경로를 넘기지 않는다.** 파일은 Rust가 OS 대화상자로 직접 받은 경로만 읽고 쓰며, `files.rs`의 크기 제한(20MB)과 확장자 확인을 거친다.
+4. **HTML 문자열을 DOM에 넣지 않는다.** `dangerouslySetInnerHTML`, `innerHTML` 등은 ESLint가 막는다. 테이블명·코멘트는 항상 텍스트로 렌더링한다.
+5. **외부에서 들어온 문서는 검증 후 반영한다.** 파일 열기, JSON 가져오기, ACP 에이전트 결과 모두 `validate.rs`를 통과해야 화면 상태(`loadDocument`)에 들어간다.
+6. **의존성은 꼭 필요한 것만 추가한다.** CI가 `npm audit`와 `cargo deny`로 취약점·라이선스를 점검한다.
+
+참고: Tauri의 `freezePrototype`(Object.prototype 동결)은 React Flow가 쓰는 d3-color와 충돌해 화면이 뜨지 않으므로 끄고 있다.
+
+## ACP 연동 (SQL·JSON 가져오기)
+
+SQL 스크립트·JSON으로 ERD를 만드는 작업은 ACP(Agent Client Protocol v1)로 Claude Code에 맡긴다. 앱(Rust)이 ACP 클라이언트다. 코드는 `src-tauri/src/acp/`.
+
+```text
+화면(WebView) ──IPC──▶ Rust 코어 ──stdio JSON-RPC (ACP v1)──▶ claude-agent-acp ──▶ Anthropic API
+     ▲                    │
+     └── loadDocument ◀── validate.rs ◀── 에이전트 답 (erd-schema v1 JSON)
+```
+
+1. 사용자가 SQL·JSON을 붙여 넣거나 파일을 고른다. 파일은 Rust가 대화상자로 받아 읽고 UTF-8로 바꾼다. 원문은 256KB까지.
+2. Rust가 에이전트를 실행하고 `initialize` → `session/new` → `session/prompt` 순서로 원문과 출력 형식(`schema/erd-schema.v1.json`)을 넘긴다.
+3. 답에서 JSON을 꺼내 `validate.rs`로 검증한다. 문제가 있으면 같은 세션에서 한 번 고쳐 달라고 요청하고, 그래도 안 되면 오류를 보여 준다.
+4. 진행 상황은 Tauri Channel로 화면에 보내며, 화면에서 취소할 수 있다.
+
+**사용 조건 (사용자 PC)**
+
+- Claude Code가 설치돼 있고 로그인돼 있어야 한다 (터미널에서 `claude` 실행 → 로그인).
+- 어댑터: `claude-agent-acp`가 PATH에 있으면 그것을 쓰고, 없으면 `npx --yes @agentclientprotocol/claude-agent-acp@0.113.0`(버전 고정)을 실행한다. npx를 쓰려면 Node.js 22 이상이 필요하고, 처음 한 번 npm에서 내려받는다. 사내 배포에서는 어댑터를 미리 설치해 두는 것을 권장한다.
+- macOS에서 Finder로 연 앱은 셸 PATH를 모르므로, 로그인 셸에 PATH만 물어 에이전트 실행에 쓴다.
+
+**보안 장치**
+
+- 실행 명령·인자·환경 변수는 Rust에 고정돼 있다. 화면은 원문 텍스트와 종류(sql/json)만 넘긴다.
+- 에이전트에게 파일·터미널 기능을 주지 않고(`clientCapabilities` 모두 false), 도구 사용 권한 요청은 모두 "이번만 거절"로 답한다. "항상 거절"은 에이전트 설정 파일에 기록될 수 있어 쓰지 않는다.
+- 작업 폴더는 매번 새로 만든 빈 임시 폴더이며 끝나면 지운다. MCP 서버는 넘기지 않는다.
+- 원문은 지시문 안에서 경계 문자열로 감싸고 "데이터로만 다루라"고 지시한다(프롬프트 주입 완화). 결과는 어떤 경우에도 `validate.rs`를 통과해야 반영된다.
+- 끝나면 stdin을 닫고, 2초 안에 끝나지 않으면 프로세스 그룹째 종료한다.
+
+**외부 전송**: 원문(스키마)은 Claude Code를 거쳐 Anthropic 서버로 전송된다. "완전 오프라인" 원칙의 예외이므로 가져오기 창에 안내를 띄운다. 사내 보안 승인 범위를 확인하고 쓴다. 사용자의 Claude Code 설정(`~/.claude`)은 어댑터가 그대로 읽으므로, 사내 배포 시 관리형 설정으로 도구·MCP를 제한하는 것을 검토한다.
+
+**테스트**: `src-tauri/src/acp/testdata/fake_agent.mjs`는 모델 없이 ACP 규약만 흉내 내는 가짜 에이전트다. `cargo test`가 Node로 실행해 정상 변환, 권한 거절, 재요청, 로그인 오류, 비정상 종료, 취소를 확인한다 (Node가 없으면 건너뛴다).

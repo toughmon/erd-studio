@@ -1,0 +1,40 @@
+[package]
+name = "erd-studio"
+version = "0.1.0"
+description = "ERD Studio - 사내용 오프라인 ERD 편집기"
+authors = ["ERD Studio Team"]
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[lib]
+# `_lib` 접미사는 Windows에서 bin과 lib 이름이 충돌하지 않게 하기 위해 필요하다.
+# https://github.com/rust-lang/cargo/issues/8519
+name = "erd_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 보안 원칙: 네트워크·셸 관련 플러그인(http, shell, opener)은 넣지 않는다.
+tauri = { version = "2", features = [] }
+# 파일 대화상자는 Rust에서만 연다 (화면에는 대화상자 권한을 주지 않는다)
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+# SQL 가져오기: EUC-KR(CP949) 덤프 인코딩 판별
+encoding_rs = "0.8"
+chardetng = "1"
+# 스키마 모델 → TypeScript 타입(ts-rs), JSON Schema(schemars) 생성
+ts-rs = "12"
+schemars = "1"
+
+[profile.release]
+# https://tauri.app/concept/size/#cargo-configuration
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

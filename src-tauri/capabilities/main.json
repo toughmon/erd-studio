@@ -1,0 +1,14 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "메인 창 권한. 여기 없는 권한은 화면에서 호출할 수 없다. 추가하려면 보안 검토를 거친다.",
+  "windows": ["main"],
+  "permissions": [
+    "allow-app-info",
+    "allow-open-document",
+    "allow-pick-import-file",
+    "allow-acp-status",
+    "allow-acp-import",
+    "allow-acp-cancel"
+  ]
+}

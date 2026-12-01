@@ -1,0 +1,90 @@
+/**
+ * Rust 커맨드 호출은 모두 이 파일을 거친다.
+ * 커맨드가 늘면 여기에 타입이 붙은 함수를 추가한다 (타입은 src/bindings에서 가져온다).
+ */
+import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import type { AcpProgress } from "../bindings/AcpProgress";
+import type { AcpStatus } from "../bindings/AcpStatus";
+import type { AppInfo } from "../bindings/AppInfo";
+import type { ErdDocument } from "../bindings/ErdDocument";
+import type { ImportRequest } from "../bindings/ImportRequest";
+import type { OpenedDocument } from "../bindings/OpenedDocument";
+import type { PickedSource } from "../bindings/PickedSource";
+import type { SourceKind } from "../bindings/SourceKind";
+import type { ValidationIssue } from "../bindings/ValidationIssue";
+
+/** Rust `AppError`의 직렬화 형태 */
+export type AppError = {
+  code: string;
+  message: string;
+  issues: ValidationIssue[];
+};
+
+export function toAppError(e: unknown): AppError {
+  if (e && typeof e === "object" && "code" in e && "message" in e) {
+    const err = e as Partial<AppError>;
+    return {
+      code: String(err.code),
+      message: String(err.message),
+      issues: Array.isArray(err.issues) ? err.issues : [],
+    };
+  }
+  return { code: "unknown", message: String(e), issues: [] };
+}
+
+const NOT_TAURI: AppError = {
+  code: "not_tauri",
+  message: "데스크톱 앱에서만 쓸 수 있는 기능입니다",
+  issues: [],
+};
+
+/** 커맨드를 호출하고, 실패하면 AppError를 던진다 */
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  if (!isTauri()) throw NOT_TAURI;
+  try {
+    return await invoke<T>(command, args);
+  } catch (e) {
+    throw toAppError(e);
+  }
+}
+
+/** Tauri 창 밖(브라우저 미리보기, 테스트)에서는 null을 돌려준다 */
+export async function getAppInfo(): Promise<AppInfo | null> {
+  if (!isTauri()) return null;
+  return invoke<AppInfo>("app_info");
+}
+
+/** OS 파일 대화상자로 ERD 문서를 연다. 취소하면 null */
+export function openDocument(): Promise<OpenedDocument | null> {
+  return call<OpenedDocument | null>("open_document");
+}
+
+/** 가져올 SQL·JSON 파일을 OS 대화상자로 고른다. 취소하면 null */
+export function pickImportFile(kind: SourceKind): Promise<PickedSource | null> {
+  return call<PickedSource | null>("pick_import_file", { kind });
+}
+
+/** Claude Code(ACP) 연동을 쓸 수 있는지. 데스크톱 앱이 아니면 null */
+export async function getAcpStatus(): Promise<AcpStatus | null> {
+  if (!isTauri()) return null;
+  return call<AcpStatus>("acp_status");
+}
+
+/**
+ * SQL·JSON 원문을 Claude Code로 ERD 문서로 바꾼다.
+ * 결과는 Rust에서 검증을 통과한 문서다. 진행 상황은 onProgress로 받는다.
+ */
+export function importWithAgent(
+  request: ImportRequest,
+  onProgress: (progress: AcpProgress) => void,
+): Promise<ErdDocument> {
+  const channel = new Channel<AcpProgress>();
+  channel.onmessage = onProgress;
+  return call<ErdDocument>("acp_import", { request, onProgress: channel });
+}
+
+/** 진행 중인 가져오기를 취소한다 */
+export async function cancelImport(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return call<boolean>("acp_cancel");
+}

@@ -1,0 +1,315 @@
+//! 화면(WebView)에서 호출하는 IPC 커맨드.
+//!
+//! 커맨드를 추가하면 `build.rs`의 목록과 `capabilities/main.json`의 권한에도 넣어야
+//! 화면에서 호출할 수 있다. 입력은 항상 신뢰하지 않는 값으로 다룬다.
+
+use std::path::Path;
+
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri_plugin_dialog::DialogExt;
+use ts_rs::TS;
+
+use crate::acp::{self, AcpProgress, AcpState, ImportRequest, MAX_AGENT_SOURCE_BYTES, SourceKind};
+use crate::error::AppError;
+use crate::files::{MAX_IMPORT_BYTES, check_extension, decode_text, read_limited};
+use crate::model::ErdDocument;
+use crate::validate::validate;
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AppInfo {
+    pub name: String,
+    pub version: String,
+    pub tauri_version: String,
+    pub os: String,
+    pub arch: String,
+}
+
+/// 상태 표시줄에 보여 줄 앱 정보
+#[tauri::command]
+pub fn app_info(app: tauri::AppHandle) -> AppInfo {
+    let pkg = app.package_info();
+    AppInfo {
+        name: pkg.name.clone(),
+        version: pkg.version.to_string(),
+        tauri_version: tauri::VERSION.to_string(),
+        os: std::env::consts::OS.to_string(),
+        arch: std::env::consts::ARCH.to_string(),
+    }
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct OpenedDocument {
+    /// 화면 표시용 파일 이름 (전체 경로는 화면에 넘기지 않는다)
+    pub file_name: String,
+    pub document: ErdDocument,
+}
+
+/// ERD 프로젝트 파일(.erd.json / .json)을 연다.
+/// 경로는 Rust가 OS 대화상자로 직접 받는다. 사용자가 취소하면 `None`.
+#[tauri::command]
+pub async fn open_document(app: tauri::AppHandle) -> Result<Option<OpenedDocument>, AppError> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("ERD 파일 열기")
+            .add_filter("ERD 문서", &["json"])
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| AppError::Dialog(e.to_string()))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Dialog(e.to_string()))?;
+    load_document(&path).map(Some)
+}
+
+/// 파일 확인 → 크기 제한 읽기 → 디코딩 → 파싱 → 검증
+pub fn load_document(path: &Path) -> Result<OpenedDocument, AppError> {
+    check_extension(path, &["json"])?;
+    let bytes = read_limited(path, MAX_IMPORT_BYTES)?;
+    let decoded = decode_text(&bytes);
+    let document: ErdDocument =
+        serde_json::from_str(&decoded.text).map_err(|e| AppError::InvalidJson(e.to_string()))?;
+    let issues = validate(&document);
+    if !issues.is_empty() {
+        return Err(AppError::Invalid(issues));
+    }
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(OpenedDocument {
+        file_name,
+        document,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PickedSource {
+    pub file_name: String,
+    pub text: String,
+    /// 감지한 원본 인코딩 (예: "UTF-8", "EUC-KR")
+    pub encoding: String,
+    /// 변환할 수 없는 글자가 있어 대체 문자로 바꿨는지
+    pub had_errors: bool,
+}
+
+/// 가져올 SQL·JSON 파일을 고른다. 내용은 화면의 미리보기 칸에 채운다. 취소하면 `None`.
+#[tauri::command]
+pub async fn pick_import_file(
+    app: tauri::AppHandle,
+    kind: SourceKind,
+) -> Result<Option<PickedSource>, AppError> {
+    let extensions: &'static [&'static str] = match kind {
+        SourceKind::Sql => &["sql", "ddl", "txt"],
+        SourceKind::Json => &["json"],
+    };
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        let (title, filter) = match kind {
+            SourceKind::Sql => ("SQL 스크립트 가져오기", "SQL 스크립트"),
+            SourceKind::Json => ("JSON 가져오기", "JSON 파일"),
+        };
+        app.dialog()
+            .file()
+            .set_title(title)
+            .add_filter(filter, extensions)
+            .blocking_pick_file()
+    })
+    .await
+    .map_err(|e| AppError::Dialog(e.to_string()))?;
+
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let path = picked
+        .into_path()
+        .map_err(|e| AppError::Dialog(e.to_string()))?;
+    read_source(&path, extensions).map(Some)
+}
+
+pub fn read_source(path: &Path, extensions: &[&str]) -> Result<PickedSource, AppError> {
+    check_extension(path, extensions)?;
+    let bytes = read_limited(path, MAX_AGENT_SOURCE_BYTES)?;
+    let decoded = decode_text(&bytes);
+    Ok(PickedSource {
+        file_name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+        text: decoded.text,
+        encoding: decoded.encoding,
+        had_errors: decoded.had_errors,
+    })
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AcpStatus {
+    pub available: bool,
+    /// 실행 방법 (예: "npx @agentclientprotocol/claude-agent-acp@0.113.0")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub launcher: Option<String>,
+    /// 쓸 수 없을 때 이유
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub message: Option<String>,
+    /// 화면에서 보낼 수 있는 원문 최대 크기
+    pub max_source_bytes: u32,
+}
+
+/// Claude Code 연동을 쓸 수 있는지 확인한다 (실행 파일 위치만 본다. 로그인은 실행해야 안다)
+#[tauri::command]
+pub async fn acp_status() -> AcpStatus {
+    let resolved = tauri::async_runtime::spawn_blocking(acp::launcher::resolve)
+        .await
+        .unwrap_or_else(|e| Err(e.to_string()));
+    let max_source_bytes = MAX_AGENT_SOURCE_BYTES as u32;
+    match resolved {
+        Ok(launcher) => AcpStatus {
+            available: true,
+            launcher: Some(launcher.label),
+            message: None,
+            max_source_bytes,
+        },
+        Err(message) => AcpStatus {
+            available: false,
+            launcher: None,
+            message: Some(message),
+            max_source_bytes,
+        },
+    }
+}
+
+/// SQL·JSON 원문을 Claude Code(ACP)로 ERD 문서로 바꾼다. 진행 상황은 `on_progress`로 보낸다.
+/// 결과는 `validate`를 통과한 문서만 돌려준다.
+#[tauri::command]
+pub async fn acp_import(
+    state: tauri::State<'_, AcpState>,
+    request: ImportRequest,
+    on_progress: Channel<AcpProgress>,
+) -> Result<ErdDocument, AppError> {
+    acp::check_source(&request.text)?;
+    let guard = state.begin()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // 진단용 로그는 단계와 오류만 남긴다 (원문·결과 내용은 남기지 않는다)
+        let launcher = acp::launcher::resolve().map_err(|e| {
+            eprintln!("[acp] 실행 방법을 찾지 못함: {e}");
+            AppError::AgentUnavailable(e)
+        })?;
+        eprintln!(
+            "[acp] 가져오기 시작: {:?}, {}바이트, {}",
+            request.kind,
+            request.text.len(),
+            launcher.label
+        );
+        let mut progress = |p: AcpProgress| {
+            if !matches!(p, AcpProgress::Receiving { .. }) {
+                eprintln!("[acp] {p:?}");
+            }
+            let _ = on_progress.send(p);
+        };
+        let result = acp::run_import(
+            &launcher,
+            &request,
+            &guard.token,
+            acp::Timeouts::default(),
+            &mut progress,
+        );
+        drop(guard);
+        match &result {
+            Ok(doc) => eprintln!(
+                "[acp] 완료: 테이블 {}개, 관계 {}개",
+                doc.tables.len(),
+                doc.relationships.len()
+            ),
+            Err(e) => eprintln!("[acp] 실패 ({}): {e}", e.code()),
+        }
+        result
+    })
+    .await
+    .map_err(|e| AppError::Agent(e.to_string()))?
+}
+
+/// 진행 중인 가져오기를 취소한다. 취소할 것이 있었으면 `true`
+#[tauri::command]
+pub fn acp_cancel(state: tauri::State<'_, AcpState>) -> bool {
+    state.cancel()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../fixtures/json")
+            .join(name)
+    }
+
+    #[test]
+    fn reads_import_sources_with_extension_check() {
+        let dir = std::env::temp_dir().join(format!("erd-studio-src-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sql = dir.join("shop.SQL");
+        std::fs::write(&sql, "CREATE TABLE a (id INT);").unwrap();
+        let picked = read_source(&sql, &["sql"]).unwrap();
+        assert_eq!(picked.file_name, "shop.SQL");
+        assert_eq!(picked.encoding, "UTF-8");
+        assert!(matches!(
+            read_source(&sql, &["json"]),
+            Err(AppError::UnsupportedExtension(_))
+        ));
+
+        let big = dir.join("big.sql");
+        std::fs::write(&big, vec![b'x'; MAX_AGENT_SOURCE_BYTES as usize + 1]).unwrap();
+        assert!(matches!(
+            read_source(&big, &["sql"]),
+            Err(AppError::FileTooLarge { .. })
+        ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn loads_sample_document() {
+        let opened = load_document(&fixture("sample-shop.erd.json")).unwrap();
+        assert_eq!(opened.file_name, "sample-shop.erd.json");
+        assert_eq!(opened.document.tables.len(), 7);
+    }
+
+    #[test]
+    fn rejects_non_erd_json_and_reports_validation_issues() {
+        let dir = std::env::temp_dir().join(format!("erd-studio-cmd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let not_erd = dir.join("package.json");
+        std::fs::write(&not_erd, r#"{"name":"x"}"#).unwrap();
+        assert!(matches!(
+            load_document(&not_erd),
+            Err(AppError::InvalidJson(_))
+        ));
+
+        let broken = dir.join("broken.erd.json");
+        std::fs::write(
+            &broken,
+            r#"{"format":"erd-schema","version":1,"tables":[{"name":"a","columns":[]},{"name":"A","columns":[]}]}"#,
+        )
+        .unwrap();
+        match load_document(&broken) {
+            Err(AppError::Invalid(issues)) => assert_eq!(issues[0].path, "$.tables[1].name"),
+            other => panic!("expected validation error, got {other:?}"),
+        }
+    }
+}

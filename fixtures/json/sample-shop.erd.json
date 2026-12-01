@@ -1,0 +1,389 @@
+{
+  "format": "erd-schema",
+  "version": 1,
+  "name": "쇼핑몰 예제",
+  "dialect": "mysql",
+  "tables": [
+    {
+      "name": "member",
+      "logicalName": "회원",
+      "columns": [
+        {
+          "name": "member_id",
+          "logicalName": "회원ID",
+          "type": "BIGINT UNSIGNED",
+          "pk": true,
+          "autoIncrement": true
+        },
+        {
+          "name": "email",
+          "logicalName": "이메일",
+          "type": "VARCHAR(255)",
+          "nullable": false,
+          "unique": true
+        },
+        {
+          "name": "name",
+          "logicalName": "이름",
+          "type": "VARCHAR(50)",
+          "nullable": false
+        },
+        {
+          "name": "created_at",
+          "logicalName": "가입일시",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": "CURRENT_TIMESTAMP"
+        }
+      ],
+      "options": {
+        "engine": "InnoDB",
+        "charset": "utf8mb4"
+      },
+      "color": "blue"
+    },
+    {
+      "name": "category",
+      "logicalName": "카테고리",
+      "columns": [
+        {
+          "name": "category_id",
+          "logicalName": "카테고리ID",
+          "type": "INT UNSIGNED",
+          "pk": true,
+          "autoIncrement": true
+        },
+        {
+          "name": "parent_id",
+          "logicalName": "상위카테고리ID",
+          "type": "INT UNSIGNED"
+        },
+        {
+          "name": "name",
+          "logicalName": "카테고리명",
+          "type": "VARCHAR(100)",
+          "nullable": false
+        }
+      ],
+      "options": {
+        "engine": "InnoDB",
+        "charset": "utf8mb4"
+      },
+      "color": "green"
+    },
+    {
+      "name": "product",
+      "logicalName": "상품",
+      "columns": [
+        {
+          "name": "product_id",
+          "logicalName": "상품ID",
+          "type": "BIGINT UNSIGNED",
+          "pk": true,
+          "autoIncrement": true
+        },
+        {
+          "name": "category_id",
+          "logicalName": "카테고리ID",
+          "type": "INT UNSIGNED",
+          "nullable": false
+        },
+        {
+          "name": "name",
+          "logicalName": "상품명",
+          "type": "VARCHAR(200)",
+          "nullable": false
+        },
+        {
+          "name": "price",
+          "logicalName": "가격",
+          "type": "DECIMAL(12,2)",
+          "nullable": false
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_product_category",
+          "columns": ["category_id"]
+        }
+      ],
+      "options": {
+        "engine": "InnoDB",
+        "charset": "utf8mb4"
+      },
+      "color": "green"
+    },
+    {
+      "name": "orders",
+      "logicalName": "주문",
+      "columns": [
+        {
+          "name": "order_id",
+          "logicalName": "주문ID",
+          "type": "BIGINT UNSIGNED",
+          "pk": true,
+          "autoIncrement": true
+        },
+        {
+          "name": "member_id",
+          "logicalName": "회원ID",
+          "type": "BIGINT UNSIGNED",
+          "nullable": false
+        },
+        {
+          "name": "ordered_at",
+          "logicalName": "주문일시",
+          "type": "DATETIME",
+          "nullable": false,
+          "default": "CURRENT_TIMESTAMP"
+        },
+        {
+          "name": "status",
+          "logicalName": "주문상태",
+          "type": "ENUM('READY','PAID','SHIPPED','CANCELED')",
+          "nullable": false,
+          "default": "'READY'"
+        }
+      ],
+      "indexes": [
+        {
+          "name": "idx_orders_member",
+          "columns": ["member_id"]
+        }
+      ],
+      "options": {
+        "engine": "InnoDB",
+        "charset": "utf8mb4"
+      },
+      "color": "amber"
+    },
+    {
+      "name": "order_item",
+      "logicalName": "주문상세",
+      "columns": [
+        {
+          "name": "order_id",
+          "logicalName": "주문ID",
+          "type": "BIGINT UNSIGNED",
+          "pk": true
+        },
+        {
+          "name": "product_id",
+          "logicalName": "상품ID",
+          "type": "BIGINT UNSIGNED",
+          "pk": true
+        },
+        {
+          "name": "quantity",
+          "logicalName": "수량",
+          "type": "INT UNSIGNED",
+          "nullable": false
+        },
+        {
+          "name": "unit_price",
+          "logicalName": "단가",
+          "type": "DECIMAL(12,2)",
+          "nullable": false
+        }
+      ],
+      "options": {
+        "engine": "InnoDB",
+        "charset": "utf8mb4"
+      },
+      "color": "amber"
+    },
+    {
+      "name": "payment",
+      "logicalName": "결제",
+      "columns": [
+        {
+          "name": "payment_id",
+          "logicalName": "결제ID",
+          "type": "BIGINT UNSIGNED",
+          "pk": true,
+          "autoIncrement": true
+        },
+        {
+          "name": "order_id",
+          "logicalName": "주문ID",
+          "type": "BIGINT UNSIGNED",
+          "nullable": false
+        },
+        {
+          "name": "method",
+          "logicalName": "결제수단",
+          "type": "VARCHAR(20)",
+          "nullable": false
+        },
+        {
+          "name": "amount",
+          "logicalName": "결제금액",
+          "type": "DECIMAL(12,2)",
+          "nullable": false
+        },
+        {
+          "name": "paid_at",
+          "logicalName": "결제일시",
+          "type": "DATETIME"
+        }
+      ],
+      "options": {
+        "engine": "InnoDB",
+        "charset": "utf8mb4"
+      },
+      "color": "teal"
+    },
+    {
+      "name": "delivery",
+      "logicalName": "배송",
+      "columns": [
+        {
+          "name": "delivery_id",
+          "logicalName": "배송ID",
+          "type": "BIGINT UNSIGNED",
+          "pk": true,
+          "autoIncrement": true
+        },
+        {
+          "name": "order_id",
+          "logicalName": "주문ID",
+          "type": "BIGINT UNSIGNED",
+          "nullable": false,
+          "unique": true
+        },
+        {
+          "name": "address",
+          "logicalName": "배송주소",
+          "type": "VARCHAR(255)",
+          "nullable": false
+        },
+        {
+          "name": "shipped_at",
+          "logicalName": "출고일시",
+          "type": "DATETIME"
+        }
+      ],
+      "options": {
+        "engine": "InnoDB",
+        "charset": "utf8mb4"
+      },
+      "color": "orange"
+    }
+  ],
+  "relationships": [
+    {
+      "from": {
+        "table": "orders",
+        "columns": ["member_id"]
+      },
+      "to": {
+        "table": "member",
+        "columns": ["member_id"]
+      },
+      "cardinality": "many-to-one",
+      "optionality": {
+        "from": "mandatory",
+        "to": "optional"
+      },
+      "onDelete": "RESTRICT"
+    },
+    {
+      "from": {
+        "table": "product",
+        "columns": ["category_id"]
+      },
+      "to": {
+        "table": "category",
+        "columns": ["category_id"]
+      },
+      "cardinality": "many-to-one",
+      "optionality": {
+        "from": "mandatory",
+        "to": "optional"
+      },
+      "onDelete": "RESTRICT"
+    },
+    {
+      "from": {
+        "table": "category",
+        "columns": ["parent_id"]
+      },
+      "to": {
+        "table": "category",
+        "columns": ["category_id"]
+      },
+      "cardinality": "many-to-one",
+      "optionality": {
+        "from": "optional",
+        "to": "optional"
+      },
+      "onDelete": "SET NULL"
+    },
+    {
+      "from": {
+        "table": "order_item",
+        "columns": ["order_id"]
+      },
+      "to": {
+        "table": "orders",
+        "columns": ["order_id"]
+      },
+      "cardinality": "many-to-one",
+      "identifying": true,
+      "optionality": {
+        "from": "mandatory",
+        "to": "optional"
+      },
+      "onDelete": "CASCADE"
+    },
+    {
+      "from": {
+        "table": "order_item",
+        "columns": ["product_id"]
+      },
+      "to": {
+        "table": "product",
+        "columns": ["product_id"]
+      },
+      "cardinality": "many-to-one",
+      "identifying": true,
+      "optionality": {
+        "from": "mandatory",
+        "to": "optional"
+      },
+      "onDelete": "RESTRICT"
+    },
+    {
+      "from": {
+        "table": "payment",
+        "columns": ["order_id"]
+      },
+      "to": {
+        "table": "orders",
+        "columns": ["order_id"]
+      },
+      "cardinality": "many-to-one",
+      "optionality": {
+        "from": "mandatory",
+        "to": "optional"
+      },
+      "onDelete": "RESTRICT"
+    },
+    {
+      "from": {
+        "table": "delivery",
+        "columns": ["order_id"]
+      },
+      "to": {
+        "table": "orders",
+        "columns": ["order_id"]
+      },
+      "cardinality": "one-to-one",
+      "optionality": {
+        "from": "mandatory",
+        "to": "optional"
+      },
+      "onDelete": "RESTRICT"
+    }
+  ]
+}

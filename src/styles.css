@@ -1,0 +1,173 @@
+@import "tailwindcss";
+
+/*
+ * 디자인 토큰 — Stitch 시안 "Relational Precision Studio" 기준
+ * 라이트·다크는 OS 설정을 따른다.
+ */
+:root {
+  color-scheme: light dark;
+
+  /* 면 */
+  --canvas: #f8fafc;
+  --canvas-dot: #cbd5e1;
+  --surface: #ffffff;
+  --raised: #ffffff;
+  --field: #f1f5f9;
+  --hover: #f1f5f9;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+
+  /* 글자 */
+  --ink: #0f172a;
+  --ink-2: #64748b;
+  --ink-3: #94a3b8;
+
+  /* 강조·의미 색 */
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: #eef2ff;
+  --focus: #6366f1;
+  --pk: #f59e0b;
+  --fk: #3b82f6;
+  --uq: #8b5cf6;
+  --danger: #ef4444;
+  --success: #10b981;
+
+  /* 관계선 */
+  --edge: #64748b;
+  --edge-active: #6366f1;
+
+  /* 엔티티 헤더 색 (업무 영역) */
+  --tint-slate: #64748b;
+  --tint-blue: #2563eb;
+  --tint-teal: #0d9488;
+  --tint-green: #16a34a;
+  --tint-amber: #d97706;
+  --tint-orange: #ea580c;
+  --tint-rose: #e11d48;
+  --tint-purple: #7c3aed;
+
+  --shadow-popover: 0 4px 12px rgba(15, 23, 42, 0.12);
+  --shadow-modal: 0 16px 32px rgba(15, 23, 42, 0.2);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --canvas: #0b0f17;
+    --canvas-dot: #1e293b;
+    --surface: #111827;
+    --raised: #1e293b;
+    --field: #0b0f17;
+    --hover: #1e293b;
+    --line: #334155;
+    --line-strong: #475569;
+
+    --ink: #f8fafc;
+    --ink-2: #94a3b8;
+    --ink-3: #64748b;
+
+    --accent-soft: #1e1b4b;
+    --focus: #818cf8;
+
+    --edge: #64748b;
+    --edge-active: #818cf8;
+
+    --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.35);
+    --shadow-modal: 0 16px 32px rgba(0, 0, 0, 0.5);
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--canvas);
+  --color-surface: var(--surface);
+  --color-raised: var(--raised);
+  --color-field: var(--field);
+  --color-hover: var(--hover);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-focus: var(--focus);
+  --color-pk: var(--pk);
+  --color-fk: var(--fk);
+  --color-uq: var(--uq);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --font-sans: "Pretendard Variable", Pretendard, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --shadow-popover: var(--shadow-popover);
+  --shadow-modal: var(--shadow-modal);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 18px;
+  -webkit-font-smoothing: antialiased;
+  /* 데스크톱 앱처럼 화면 글자는 드래그 선택되지 않게 한다. 입력 칸은 예외 */
+  user-select: none;
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+/* React Flow 테마를 디자인 토큰에 맞춘다 */
+.react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: var(--canvas-dot);
+  --xy-edge-stroke: var(--edge);
+  --xy-edge-stroke-selected: var(--edge-active);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--canvas) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--accent);
+  --xy-minimap-mask-stroke-width: 1;
+  --xy-minimap-node-background-color: var(--line-strong);
+  --xy-minimap-node-stroke-color: transparent;
+}
+
+.react-flow__node.selectable:focus-visible {
+  outline: none;
+}
+
+/* 컬럼 행의 연결 핸들은 보이지 않게 둔다 (관계선 위치 기준점 역할) */
+.react-flow__handle.erd-handle {
+  width: 6px;
+  height: 6px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* 바커 관계선 */
+.erd-edge .erd-stroke {
+  stroke: var(--edge);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.react-flow__edge:hover .erd-stroke,
+.react-flow__edge.selected .erd-stroke {
+  stroke: var(--edge-active);
+  stroke-width: 2;
+}
