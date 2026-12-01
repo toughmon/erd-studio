@@ -3,4 +3,8 @@
 /**
  * 화면에 보내는 진행 상황
  */
-export type AcpProgress = { "stage": "starting", launcher: string, } | { "stage": "connected", agent: string, } | { "stage": "requesting" } | { "stage": "thinking" } | { "stage": "receiving", chars: number, } | { "stage": "validating" } | { "stage": "retrying", problems: number, };
+export type AcpProgress = { "stage": "starting", launcher: string, } | { "stage": "connected", agent: string, } | { "stage": "requesting" } | { "stage": "thinking" } | { "stage": "receiving", chars: number, tables: number, expectedTables: number | null, 
+/**
+ * 0 = 첫 요청, 1 = 고쳐 달라고 다시 요청한 답
+ */
+attempt: number, } | { "stage": "validating" } | { "stage": "retrying", problems: number, };

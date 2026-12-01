@@ -215,8 +215,18 @@ pub async fn acp_import(
             request.text.len(),
             launcher.label
         );
+        let mut logged_tables = None;
         let mut progress = |p: AcpProgress| {
-            if !matches!(p, AcpProgress::Receiving { .. }) {
+            // 받기 단계는 테이블 수가 바뀔 때만 남긴다 (답이 나눠서 오는지 확인용)
+            let log = match &p {
+                AcpProgress::Receiving { tables, .. } => {
+                    let changed = logged_tables != Some(*tables);
+                    logged_tables = Some(*tables);
+                    changed
+                }
+                _ => true,
+            };
+            if log {
                 eprintln!("[acp] {p:?}");
             }
             let _ = on_progress.send(p);

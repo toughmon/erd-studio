@@ -22,6 +22,12 @@ import {
   toAppError,
 } from "../lib/ipc";
 import { useDiagramStore } from "../model/store";
+import {
+  applyProgress,
+  displayPercent,
+  type ImportProgress,
+  startProgress,
+} from "./importProgress";
 
 /** Rust `MAX_AGENT_SOURCE_BYTES`와 같은 값. 실제 검사는 Rust가 한다 */
 const FALLBACK_MAX_BYTES = 256 * 1024;
@@ -36,7 +42,13 @@ const PLACEHOLDER: Record<SourceKind, string> = {
 type Source = { text: string; fileName: string | null; encoding: string | null };
 type Phase =
   | { kind: "edit" }
-  | { kind: "running"; progress: AcpProgress | null; startedAt: number }
+  | {
+      kind: "running";
+      /** 마지막으로 받은 진행 이벤트 (단계 설명용) */
+      last: AcpProgress | null;
+      tracker: ImportProgress;
+      startedAt: number;
+    }
   | { kind: "error"; error: AppError };
 
 /** SQL·JSON 원문을 받아 Claude Code(ACP)로 ERD를 만드는 창 */
@@ -103,11 +115,24 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
 
   const submit = async () => {
     if (!canSubmit) return;
-    setPhase({ kind: "running", progress: null, startedAt: Date.now() });
+    const startedAt = Date.now();
+    setPhase({
+      kind: "running",
+      last: null,
+      tracker: startProgress(source.text.length, startedAt),
+      startedAt,
+    });
     try {
       const document = await importWithAgent(
         { kind, text: source.text, sourceName: source.fileName ?? undefined },
-        (progress) => setPhase((p) => (p.kind === "running" ? { ...p, progress } : p)),
+        (progress) => {
+          const now = Date.now();
+          setPhase((p) =>
+            p.kind === "running"
+              ? { ...p, last: progress, tracker: applyProgress(p.tracker, progress, now) }
+              : p,
+          );
+        },
       );
       loadDocument(document, null);
       closeImport();
@@ -176,7 +201,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
           <AgentStatusLine status={status} />
 
           {phase.kind === "running" ? (
-            <ProgressView progress={phase.progress} startedAt={phase.startedAt} />
+            <ProgressView last={phase.last} tracker={phase.tracker} startedAt={phase.startedAt} />
           ) : (
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-[12px]">
@@ -281,9 +306,9 @@ function AgentStatusLine({ status }: { status: AcpStatus | null | "loading" }) {
 
 const STEPS = ["에이전트 실행", "Claude Code 연결", "변환 요청", "결과 받기", "검증"] as const;
 
-function stepOf(progress: AcpProgress | null): number {
-  switch (progress?.stage) {
-    case undefined:
+function stepOf(stage: ImportProgress["stage"]): number {
+  switch (stage) {
+    case "pending":
     case "starting":
       return 0;
     case "connected":
@@ -300,23 +325,51 @@ function stepOf(progress: AcpProgress | null): number {
 }
 
 function ProgressView({
-  progress,
+  last,
+  tracker,
   startedAt,
 }: {
-  progress: AcpProgress | null;
+  last: AcpProgress | null;
+  tracker: ImportProgress;
   startedAt: number;
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
     return () => window.clearInterval(timer);
   }, []);
-  const current = stepOf(progress);
+  const current = stepOf(tracker.stage);
+  const percent = displayPercent(tracker, now);
   const seconds = Math.max(0, Math.round((now - startedAt) / 1000));
 
   return (
-    <div className="flex h-[336px] flex-col justify-center gap-4 rounded-lg border border-line bg-field px-6">
-      <ol className="flex flex-col gap-2.5">
+    <div className="flex h-[336px] flex-col justify-center gap-5 rounded-lg border border-line bg-field px-6">
+      <div className="flex flex-col gap-2">
+        <div className="flex items-end gap-3">
+          <span className="font-mono text-[32px] leading-none font-semibold text-ink tabular-nums">
+            {percent}%
+          </span>
+          <span className="pb-0.5 text-[13px] text-ink-2">{countsOf(tracker, last)}</span>
+          <span className="ml-auto pb-0.5 font-mono text-[12px] text-ink-3 tabular-nums">
+            {formatElapsed(seconds)}
+          </span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="가져오기 진행률"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent}
+          className="h-2 overflow-hidden rounded-full bg-line"
+        >
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-500 ease-out"
+            style={{ width: `${percent}%` }}
+          />
+        </div>
+      </div>
+
+      <ol className="flex flex-col gap-2">
         {STEPS.map((label, i) => {
           const done = i < current;
           const active = i === current;
@@ -324,17 +377,39 @@ function ProgressView({
             <li key={label} className="flex items-center gap-2.5 text-[13px]">
               <StepIcon done={done} active={active} />
               <span className={done || active ? "text-ink" : "text-ink-3"}>{label}</span>
-              {active ? <span className="text-[12px] text-ink-3">{detailOf(progress)}</span> : null}
+              {active ? (
+                <span className="truncate text-[12px] text-ink-3">{detailOf(last)}</span>
+              ) : null}
             </li>
           );
         })}
       </ol>
       <p className="text-[12px] text-ink-3">
-        {seconds}초 경과 · 테이블이 많으면 몇 분 걸릴 수 있습니다. 처음 실행할 때는 어댑터를
-        내려받느라 더 걸립니다.
+        테이블이 많으면 몇 분 걸릴 수 있습니다. 처음 실행할 때는 어댑터를 내려받느라 더 걸립니다.
       </p>
     </div>
   );
+}
+
+/** 진행률 옆에 보일 숫자: 받은 테이블 수 / 원문 테이블 수 */
+function countsOf(tracker: ImportProgress, last: AcpProgress | null): string {
+  const expected = tracker.expectedTables;
+  if (tracker.stage === "receiving" || tracker.stage === "validating") {
+    const shown = expected ? Math.min(tracker.tables, expected) : tracker.tables;
+    const tables = expected ? `테이블 ${shown} / ${expected}` : `테이블 ${tracker.tables}개`;
+    const chars = last?.stage === "receiving" ? ` · ${last.chars.toLocaleString()}자` : "";
+    return tracker.retried ? `재요청 결과 · ${tables}${chars}` : `${tables}${chars}`;
+  }
+  if (tracker.stage === "retrying" && last?.stage === "retrying") {
+    return `문제 ${last.problems}건 수정 요청`;
+  }
+  return "";
+}
+
+function formatElapsed(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return m > 0 ? `${m}분 ${s}초` : `${s}초`;
 }
 
 function StepIcon({ done, active }: { done: boolean; active: boolean }): ReactNode {
@@ -360,7 +435,7 @@ function detailOf(progress: AcpProgress | null): string {
     case "thinking":
       return "Claude가 스키마를 분석하고 있습니다";
     case "receiving":
-      return `${progress.chars.toLocaleString()}자 받음`;
+      return "Claude가 ERD 문서를 작성하고 있습니다";
     case "retrying":
       return `문제 ${progress.problems}건을 고쳐 달라고 다시 요청하는 중`;
     default:

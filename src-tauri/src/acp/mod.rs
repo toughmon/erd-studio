@@ -10,6 +10,7 @@
 //! - 에이전트 결과는 다른 외부 문서와 똑같이 `validate`를 통과해야 쓴다.
 //! - 입력 내용은 Claude Code를 거쳐 Anthropic 서버로 전송된다. 화면에서 이 사실을 알린다.
 
+pub mod estimate;
 pub mod launcher;
 pub mod prompt;
 pub mod rpc;
@@ -77,9 +78,14 @@ pub enum AcpProgress {
     Requesting,
     /// 에이전트가 생각하거나 도구를 쓰려는 중
     Thinking,
-    /// 결과를 받는 중
+    /// 결과를 받는 중. `tables`는 지금까지 받은 테이블 수,
+    /// `expected_tables`는 원문에서 센 테이블 수(셀 수 없으면 null)
     Receiving {
         chars: u32,
+        tables: u32,
+        expected_tables: Option<u32>,
+        /// 0 = 첫 요청, 1 = 고쳐 달라고 다시 요청한 답
+        attempt: u32,
     },
     Validating,
     /// 검증 문제를 알려 주고 다시 요청하는 중
@@ -243,6 +249,7 @@ pub fn run_import(
         .to_string();
 
     let mut text = prompt::conversion_prompt(request);
+    let expected_tables = estimate::expected_tables(request.kind, &request.text);
     let mut attempt = 0;
     loop {
         progress(AcpProgress::Requesting);
@@ -250,6 +257,10 @@ pub fn run_import(
             &mut agent,
             &session_id,
             &text,
+            Turn {
+                expected_tables,
+                attempt,
+            },
             cancel,
             timeouts.prompt,
             progress,
@@ -276,11 +287,19 @@ pub fn run_import(
     }
 }
 
+/// 진행률 계산용 정보
+#[derive(Clone, Copy)]
+struct Turn {
+    expected_tables: Option<u32>,
+    attempt: u32,
+}
+
 /// 프롬프트 한 번을 보내고 답 텍스트를 모은다
 fn run_turn(
     agent: &mut AgentProcess,
     session_id: &str,
     text: &str,
+    turn: Turn,
     cancel: &CancelToken,
     timeout: Duration,
     progress: &mut dyn FnMut(AcpProgress),
@@ -314,6 +333,9 @@ fn run_turn(
                             last_emit = Some(Instant::now());
                             progress(AcpProgress::Receiving {
                                 chars: reply.chars().count() as u32,
+                                tables: estimate::emitted_tables(&reply),
+                                expected_tables: turn.expected_tables,
+                                attempt: turn.attempt,
                             });
                         }
                     }
@@ -601,11 +623,14 @@ mod tests {
             agent: "Fake Agent 1.2.3".to_string()
         }));
         assert!(events.contains(&AcpProgress::Thinking));
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, AcpProgress::Receiving { .. }))
-        );
+        assert!(events.iter().any(|e| matches!(
+            e,
+            AcpProgress::Receiving {
+                expected_tables: Some(1),
+                attempt: 0,
+                ..
+            }
+        )));
     }
 
     #[test]
