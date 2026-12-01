@@ -63,7 +63,7 @@ Ground rules:
 - Do not use any tools. Do not read or write files, run commands or access the web. Everything you need is in this message.
 - Reply with exactly one fenced code block tagged json that contains the whole document, and nothing else. Write compact JSON without indentation, and omit optional fields that are false, empty or absent, to keep the reply short.
 
-Output format: one JSON object that validates against the JSON Schema at the end of this message, with "format": "erd-schema", "version": 1 and "dialect": "mysql". Do not include "layout", "view" or "color".
+Output format: one JSON object that validates against the JSON Schema at the end of this message, with "format": "erd-schema", "version": 1 and "dialect": "mysql". Do not include "layout", "view", "color" or "route".
 
 {rules}
 

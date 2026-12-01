@@ -47,6 +47,8 @@ const VALID = {
       from: { table: "player", columns: ["team_id"] },
       to: { table: "team", columns: ["id"] },
       cardinality: "many-to-one",
+      // 에이전트가 선 경로를 넣어도 앱이 버려야 한다
+      route: { x: 999 },
     },
   ],
   // 에이전트가 좌표를 넣어도 앱이 버려야 한다

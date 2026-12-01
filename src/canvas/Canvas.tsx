@@ -151,6 +151,8 @@ export function Canvas() {
         targetHandle: `${columnId(document, rel.to.table, rel.to.columns[0])}:${parentSide}`,
         selected: selection?.kind === "relationship" && selection.index === index,
         data: {
+          index,
+          route: rel.route,
           from: optionality.from,
           to: optionality.to,
           many: rel.cardinality === "many-to-one",

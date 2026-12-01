@@ -190,6 +190,26 @@ textarea {
   stroke-linecap: round;
 }
 
+/* 관계선 손잡이 (꺾인 구간·시작점·끝점): 선에 마우스를 올리거나 선택·끌기 중일 때만 보인다 */
+.erd-lane-grip,
+.erd-end-grip {
+  fill: var(--surface);
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.erd-end-grip {
+  cursor: move;
+}
+
+.react-flow__edge:hover :is(.erd-lane-grip, .erd-end-grip),
+.erd-edge.dragging :is(.erd-lane-grip, .erd-end-grip),
+:is(.erd-lane-grip, .erd-end-grip).visible {
+  opacity: 1;
+}
+
 .react-flow__edge:hover .erd-stroke,
 .react-flow__edge.selected .erd-stroke {
   stroke: var(--edge-active);

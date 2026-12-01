@@ -449,9 +449,12 @@ fn check_reply(reply: &str) -> Result<ErdDocument, Problem> {
         Err(_) if looks_like_auth_error(reply) => return Err(Problem::Auth),
         Err(message) => return Err(Problem::Unparsable(message)),
     };
-    // 좌표·보기 설정은 앱이 정한다
+    // 좌표·보기 설정·선 경로는 앱이 정한다
     document.layout.clear();
     document.view = None;
+    for relationship in &mut document.relationships {
+        relationship.route = None;
+    }
     if document.tables.is_empty() {
         return Err(Problem::Unparsable(
             "입력에서 테이블을 하나도 찾지 못했습니다".to_string(),
@@ -619,6 +622,10 @@ mod tests {
         assert_eq!(doc.tables.len(), 2);
         assert_eq!(doc.relationships.len(), 1);
         assert!(doc.layout.is_empty(), "agent coordinates are dropped");
+        assert!(
+            doc.relationships.iter().all(|r| r.route.is_none()),
+            "agent edge routes are dropped"
+        );
         assert!(events.contains(&AcpProgress::Connected {
             agent: "Fake Agent 1.2.3".to_string()
         }));

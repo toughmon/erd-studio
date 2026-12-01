@@ -185,6 +185,52 @@ pub struct Relationship {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub on_update: Option<ReferentialAction>,
+    /// 사용자가 옮긴 관계선 경로. 없으면 카드 위치에 따라 자동으로 그린다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub route: Option<EdgeRoute>,
+}
+
+/// 사용자가 옮긴 관계선 모양.
+/// - `from`/`to`: 선의 시작점(자식 카드)·끝점(부모 카드)이 붙는 카드 테두리 위치
+/// - `x`/`y`: 꺾이는 구간의 위치 (캔버스 좌표). 세로 구간은 `x`, 가로 구간은 `y`를 쓴다.
+///   카드 위치가 바뀌면 그리는 쪽에서 옮길 수 있는 범위로 맞춰 쓴다.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[ts(export)]
+pub struct EdgeRoute {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub x: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub y: Option<f64>,
+    /// 시작점(자식 카드 쪽). 없으면 FK 컬럼 줄의 왼쪽/오른쪽에 자동으로 붙는다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<EdgeAnchor>,
+    /// 끝점(부모 카드 쪽). 없으면 참조 컬럼 줄의 왼쪽/오른쪽에 자동으로 붙는다
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub to: Option<EdgeAnchor>,
+}
+
+/// 관계선 끝이 붙는 카드 테두리 위치
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS, JsonSchema)]
+#[ts(export)]
+pub struct EdgeAnchor {
+    pub side: AnchorSide,
+    /// 변을 따라 잰 위치. 0이면 위쪽·왼쪽 끝, 1이면 아래쪽·오른쪽 끝
+    pub offset: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum AnchorSide {
+    Top,
+    Right,
+    Bottom,
+    Left,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS, JsonSchema)]

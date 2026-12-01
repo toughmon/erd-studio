@@ -95,6 +95,8 @@ type DiagramState = {
   connect: (parent: string, child: string) => string | null;
   updateRelationship: (index: number, patch: edit.RelationshipPatch) => string | null;
   deleteRelationship: (index: number) => void;
+  /** 관계선 경로(시작·끝점, 꺾인 구간) 변경. null인 항목은 자동으로 되돌린다 */
+  setRelationshipRoute: (index: number, patch: edit.RoutePatch | null) => void;
   /** 선택한 테이블·관계를 지운다 */
   deleteSelection: () => void;
 
@@ -318,6 +320,11 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       if (!r.ok) return r.error;
       commit(r.doc);
       return null;
+    },
+
+    setRelationshipRoute: (index, route) => {
+      const r = edit.setRelationshipRoute(get().document, index, route);
+      if (r.ok) commit(r.doc);
     },
 
     deleteRelationship: (index) =>

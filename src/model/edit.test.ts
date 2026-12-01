@@ -10,6 +10,7 @@ import {
   deleteRelationship,
   deleteTable,
   type EditResult,
+  setRelationshipRoute,
   moveColumn,
   updateColumn,
   updateRelationship,
@@ -221,5 +222,39 @@ describe("테이블 삭제", () => {
       next.relationships.some((r) => r.to.table === "member" || r.from.table === "member"),
     ).toBe(false);
     expect(next.layout?.member).toBeUndefined();
+  });
+});
+
+describe("관계선 경로", () => {
+  it("옮긴 위치를 축별로 저장하고, null이면 그 축만 자동으로 되돌린다", () => {
+    let r = must(setRelationshipRoute(sampleDoc, 0, { x: 320 }));
+    expect(r.doc.relationships[0]!.route).toEqual({ x: 320 });
+    r = must(setRelationshipRoute(r.doc, 0, { y: 80 }));
+    expect(r.doc.relationships[0]!.route).toEqual({ x: 320, y: 80 });
+    r = must(setRelationshipRoute(r.doc, 0, { x: null }));
+    expect(r.doc.relationships[0]!.route).toEqual({ y: 80 });
+    r = must(setRelationshipRoute(r.doc, 0, null));
+    expect("route" in r.doc.relationships[0]!).toBe(false);
+    expect(setRelationshipRoute(sampleDoc, 99, { x: 1 })).toMatchObject({ ok: false });
+  });
+
+  it("선 시작·끝점 위치를 저장하고, 범위 밖 값은 맞추며, null이면 자동으로 돌린다", () => {
+    let r = must(
+      setRelationshipRoute(sampleDoc, 0, { from: { side: "top", offset: 0.25 }, x: 320 }),
+    );
+    expect(r.doc.relationships[0]!.route).toEqual({ x: 320, from: { side: "top", offset: 0.25 } });
+    r = must(setRelationshipRoute(r.doc, 0, { to: { side: "bottom", offset: 3 }, x: null }));
+    expect(r.doc.relationships[0]!.route).toEqual({
+      from: { side: "top", offset: 0.25 },
+      to: { side: "bottom", offset: 1 },
+    });
+    r = must(setRelationshipRoute(r.doc, 0, { from: null, to: null }));
+    expect("route" in r.doc.relationships[0]!).toBe(false);
+  });
+
+  it("관계 속성을 바꿔도 옮긴 경로는 그대로 둔다", () => {
+    const moved = must(setRelationshipRoute(sampleDoc, 0, { x: 320 })).doc;
+    const r = must(updateRelationship(moved, 0, { onDelete: "CASCADE" }));
+    expect(r.doc.relationships[0]!.route).toEqual({ x: 320 });
   });
 });

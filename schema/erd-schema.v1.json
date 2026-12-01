@@ -63,6 +63,15 @@
     "tables"
   ],
   "$defs": {
+    "AnchorSide": {
+      "type": "string",
+      "enum": [
+        "top",
+        "right",
+        "bottom",
+        "left"
+      ]
+    },
     "Cardinality": {
       "type": "string",
       "enum": [
@@ -125,6 +134,66 @@
       "enum": [
         "mysql"
       ]
+    },
+    "EdgeAnchor": {
+      "description": "관계선 끝이 붙는 카드 테두리 위치",
+      "type": "object",
+      "properties": {
+        "offset": {
+          "description": "변을 따라 잰 위치. 0이면 위쪽·왼쪽 끝, 1이면 아래쪽·오른쪽 끝",
+          "type": "number",
+          "format": "double"
+        },
+        "side": {
+          "$ref": "#/$defs/AnchorSide"
+        }
+      },
+      "required": [
+        "side",
+        "offset"
+      ]
+    },
+    "EdgeRoute": {
+      "description": "사용자가 옮긴 관계선 모양.\n- `from`/`to`: 선의 시작점(자식 카드)·끝점(부모 카드)이 붙는 카드 테두리 위치\n- `x`/`y`: 꺾이는 구간의 위치 (캔버스 좌표). 세로 구간은 `x`, 가로 구간은 `y`를 쓴다.\n  카드 위치가 바뀌면 그리는 쪽에서 옮길 수 있는 범위로 맞춰 쓴다.",
+      "type": "object",
+      "properties": {
+        "from": {
+          "description": "시작점(자식 카드 쪽). 없으면 FK 컬럼 줄의 왼쪽/오른쪽에 자동으로 붙는다",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EdgeAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "to": {
+          "description": "끝점(부모 카드 쪽). 없으면 참조 컬럼 줄의 왼쪽/오른쪽에 자동으로 붙는다",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EdgeAnchor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "x": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "y": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
     },
     "Format": {
       "type": "string",
@@ -262,6 +331,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Optionality"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "route": {
+          "description": "사용자가 옮긴 관계선 경로. 없으면 카드 위치에 따라 자동으로 그린다",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EdgeRoute"
             },
             {
               "type": "null"

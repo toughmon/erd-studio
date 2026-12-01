@@ -4,6 +4,9 @@
  */
 import type { Cardinality } from "../bindings/Cardinality";
 import type { Column } from "../bindings/Column";
+import type { AnchorSide } from "../bindings/AnchorSide";
+import type { EdgeAnchor } from "../bindings/EdgeAnchor";
+import type { EdgeRoute } from "../bindings/EdgeRoute";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { Optionality } from "../bindings/Optionality";
 import type { Position } from "../bindings/Position";
@@ -407,6 +410,58 @@ export function updateRelationship(
   return ok({
     ...next,
     relationships: next.relationships.map((r, i) => (i === index ? nextRel : r)),
+  });
+}
+
+/** 관계선 경로 변경. 값이 null인 항목은 자동으로 돌린다 */
+export type RoutePatch = {
+  x?: number | null;
+  y?: number | null;
+  from?: EdgeAnchor | null;
+  to?: EdgeAnchor | null;
+};
+
+const ANCHOR_SIDES: readonly AnchorSide[] = ["top", "right", "bottom", "left"];
+
+function validAnchor(a: EdgeAnchor): EdgeAnchor | undefined {
+  if (!ANCHOR_SIDES.includes(a.side) || !Number.isFinite(a.offset)) return undefined;
+  return { side: a.side, offset: Math.min(1, Math.max(0, a.offset)) };
+}
+
+/**
+ * 관계선 경로(시작·끝점 위치, 꺾인 구간 위치)를 바꾼다. 모든 항목이 비면 경로를 지운다.
+ * patch가 null이면 경로 전체를 자동으로 돌린다.
+ */
+export function setRelationshipRoute(
+  doc: ErdDocument,
+  index: number,
+  patch: RoutePatch | null,
+): EditResult {
+  const rel = doc.relationships[index];
+  if (!rel) return fail("관계를 찾을 수 없습니다");
+  let next: EdgeRoute | undefined;
+  if (patch) {
+    const merged: EdgeRoute = { ...rel.route };
+    for (const axis of ["x", "y"] as const) {
+      const value = patch[axis];
+      if (value === null) delete merged[axis];
+      else if (value !== undefined && Number.isFinite(value)) merged[axis] = value;
+    }
+    for (const end of ["from", "to"] as const) {
+      const value = patch[end];
+      if (value === null) delete merged[end];
+      else if (value !== undefined) {
+        const anchor = validAnchor(value);
+        if (anchor) merged[end] = anchor;
+      }
+    }
+    next = Object.keys(merged).length === 0 ? undefined : merged;
+  }
+  const nextRel: Relationship = { ...rel, route: next };
+  if (!next) delete nextRel.route;
+  return ok({
+    ...doc,
+    relationships: doc.relationships.map((r, i) => (i === index ? nextRel : r)),
   });
 }
 

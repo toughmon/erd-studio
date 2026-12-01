@@ -77,6 +77,10 @@ function EmptyHelp() {
           툴바 &lsquo;관계 생성&rsquo; 후 부모 → 자식 클릭
         </li>
         <li>
+          <b className="text-ink-2">관계선 옮기기</b> — 선 끝 동그라미를 끌어 카드 테두리 어디로든,
+          꺾인 곳은 선을 끌기 (더블클릭: 자동)
+        </li>
+        <li>
           <b className="text-ink-2">삭제</b> — 선택 후 Delete 키
         </li>
         <li>
@@ -624,6 +628,7 @@ function RelationshipProperties({
 }) {
   const updateRelationship = useDiagramStore((s) => s.updateRelationship);
   const deleteRelationship = useDiagramStore((s) => s.deleteRelationship);
+  const setRelationshipRoute = useDiagramStore((s) => s.setRelationshipRoute);
   const showNotice = useDiagramStore((s) => s.showNotice);
   const logical = nameModeOf(document) === "logical";
   const label = (name: string) => {
@@ -722,7 +727,24 @@ function RelationshipProperties({
           <dd className="min-w-0 truncate font-mono">
             {rel.to.table}.{rel.to.columns.join(", ")}
           </dd>
+          <dt className="text-ink-2">선 경로</dt>
+          <dd className="flex min-w-0 items-center gap-2">
+            {rel.route ? "직접 옮김" : "자동"}
+            {rel.route ? (
+              <button
+                type="button"
+                onClick={() => setRelationshipRoute(index, null)}
+                className="ml-auto h-5 rounded border border-line px-1.5 text-[11px] hover:bg-hover"
+              >
+                자동 경로로
+              </button>
+            ) : null}
+          </dd>
         </dl>
+        <p className="mt-2 text-[11px] leading-4 text-ink-3">
+          선 양 끝의 동그라미를 끌면 카드 테두리(위·아래·왼쪽·오른쪽) 어디로든 옮겨집니다. 꺾인 곳이
+          있으면 선을 끌어 옮길 수 있고, 더블클릭하면 자동으로 돌아갑니다.
+        </p>
       </Section>
 
       <DangerButton label="관계 삭제" onClick={() => deleteRelationship(index)} />
