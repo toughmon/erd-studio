@@ -5,6 +5,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "app_info",
             "open_document",
+            "save_document",
             "pick_import_file",
             "acp_status",
             "acp_import",

@@ -5,4 +5,8 @@ export type OpenedDocument = {
 /**
  * 화면 표시용 파일 이름 (전체 경로는 화면에 넘기지 않는다)
  */
-fileName: string, document: ErdDocument, };
+fileName: string, document: ErdDocument, 
+/**
+ * 같은 파일에 다시 저장할 때 쓰는 번호 (경로 대신)
+ */
+handle: number, };

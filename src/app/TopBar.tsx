@@ -5,24 +5,33 @@ import {
   FolderOpen,
   Import,
   MousePointer2,
+  Redo2,
+  Save,
   Scan,
   SquarePlus,
   StickyNote,
+  Undo2,
   Waypoints,
-  Workflow,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { NameMode } from "../bindings/NameMode";
+import { AppLogo } from "../components/AppLogo";
 import { nameModeOf, useDiagramStore } from "../model/store";
-import { openFile, useAddTable } from "./actions";
+import { modKey, openFile, openImport, saveFile, useAddTable } from "./actions";
 
 const SOON = "다음 단계에서 지원합니다";
 
 export function TopBar() {
   const document = useDiagramStore((s) => s.document);
   const fileName = useDiagramStore((s) => s.fileName);
+  const dirty = useDiagramStore((s) => s.dirty);
+  const tool = useDiagramStore((s) => s.tool);
+  const setTool = useDiagramStore((s) => s.setTool);
+  const canUndo = useDiagramStore((s) => s.past.length > 0);
+  const canRedo = useDiagramStore((s) => s.future.length > 0);
+  const undo = useDiagramStore((s) => s.undo);
+  const redo = useDiagramStore((s) => s.redo);
   const setNameMode = useDiagramStore((s) => s.setNameMode);
-  const openImport = useDiagramStore((s) => s.openImport);
   const addTable = useAddTable();
   const { fitView } = useReactFlow();
   const nameMode = nameModeOf(document);
@@ -30,20 +39,53 @@ export function TopBar() {
   return (
     <header className="flex h-11 items-center gap-3 border-b border-line bg-surface px-3">
       <div className="flex w-[236px] shrink-0 items-center gap-2">
-        <Workflow size={18} className="text-accent" aria-hidden />
+        <AppLogo size={22} />
         <span className="text-[13px] font-semibold">ERD Studio</span>
       </div>
 
       <div className="flex items-center gap-0.5 rounded-lg border border-line bg-field p-0.5">
-        <ToolButton icon={<MousePointer2 size={14} />} label="선택" active />
+        <ToolButton
+          icon={<MousePointer2 size={14} />}
+          label="선택"
+          active={tool === "select"}
+          onClick={() => setTool("select")}
+        />
         <ToolButton icon={<SquarePlus size={14} />} label="테이블 추가" onClick={addTable} />
-        <ToolButton icon={<Waypoints size={14} />} label="관계 생성" disabledReason={SOON} />
+        <ToolButton
+          icon={<Waypoints size={14} />}
+          label="관계 생성"
+          title="부모 테이블 → 자식 테이블 순서로 클릭 (카드 오른쪽 점을 끌어 놓아도 됩니다)"
+          active={tool === "relationship"}
+          onClick={() => setTool(tool === "relationship" ? "select" : "relationship")}
+        />
         <ToolButton icon={<StickyNote size={14} />} label="메모" disabledReason={SOON} />
+      </div>
+
+      <div className="flex items-center gap-0.5">
+        <IconButton
+          icon={<Undo2 size={15} />}
+          label={`되돌리기 (${modKey}Z)`}
+          onClick={undo}
+          disabled={!canUndo}
+        />
+        <IconButton
+          icon={<Redo2 size={15} />}
+          label={`다시 실행 (${modKey}⇧Z)`}
+          onClick={redo}
+          disabled={!canRedo}
+        />
       </div>
 
       <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-ink-2">
         <FileText size={13} aria-hidden />
         <span className="truncate">{fileName ?? "저장되지 않은 문서"}</span>
+        {dirty ? (
+          <span
+            className="size-1.5 shrink-0 rounded-full bg-pk"
+            title="저장하지 않은 변경 사항이 있습니다"
+            aria-label="변경됨"
+          />
+        ) : null}
       </div>
 
       <div className="ml-auto flex items-center gap-2">
@@ -58,7 +100,13 @@ export function TopBar() {
           label="가져오기"
           onClick={() => openImport("sql")}
         />
-        <SecondaryButton icon={<FolderOpen size={14} />} label="파일 열기" onClick={openFile} />
+        <SecondaryButton icon={<FolderOpen size={14} />} label="열기" onClick={openFile} />
+        <SecondaryButton
+          icon={<Save size={14} />}
+          label="저장"
+          title={`저장 (${modKey}S) · 다른 이름으로 저장 (${modKey}⇧S)`}
+          onClick={() => void saveFile()}
+        />
         <button
           type="button"
           disabled
@@ -76,12 +124,14 @@ export function TopBar() {
 function ToolButton({
   icon,
   label,
+  title,
   active,
   onClick,
   disabledReason,
 }: {
   icon: ReactNode;
   label: string;
+  title?: string;
   active?: boolean;
   onClick?: () => void;
   disabledReason?: string;
@@ -91,7 +141,7 @@ function ToolButton({
       type="button"
       onClick={onClick}
       disabled={!!disabledReason}
-      title={disabledReason}
+      title={disabledReason ?? title}
       aria-pressed={active}
       className={`flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] ${
         active ? "bg-raised font-medium text-ink shadow-sm" : "text-ink-2 hover:text-ink"
@@ -103,19 +153,47 @@ function ToolButton({
   );
 }
 
+function IconButton({
+  icon,
+  label,
+  onClick,
+  disabled,
+}: {
+  icon: ReactNode;
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className="flex size-7 items-center justify-center rounded-md text-ink-2 hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent"
+    >
+      {icon}
+    </button>
+  );
+}
+
 function SecondaryButton({
   icon,
   label,
+  title,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  title?: string;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      title={title}
       className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-[12px] text-ink hover:bg-hover"
     >
       {icon}

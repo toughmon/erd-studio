@@ -11,6 +11,7 @@ use tauri_plugin_dialog::DialogExt;
 use ts_rs::TS;
 
 use crate::acp::{self, AcpProgress, AcpState, ImportRequest, MAX_AGENT_SOURCE_BYTES, SourceKind};
+use crate::documents::{DocumentFiles, file_name_of, with_document_extension, write_document};
 use crate::error::AppError;
 use crate::files::{MAX_IMPORT_BYTES, check_extension, decode_text, read_limited};
 use crate::model::ErdDocument;
@@ -47,12 +48,17 @@ pub struct OpenedDocument {
     /// 화면 표시용 파일 이름 (전체 경로는 화면에 넘기지 않는다)
     pub file_name: String,
     pub document: ErdDocument,
+    /// 같은 파일에 다시 저장할 때 쓰는 번호 (경로 대신)
+    pub handle: u32,
 }
 
 /// ERD 프로젝트 파일(.erd.json / .json)을 연다.
 /// 경로는 Rust가 OS 대화상자로 직접 받는다. 사용자가 취소하면 `None`.
 #[tauri::command]
-pub async fn open_document(app: tauri::AppHandle) -> Result<Option<OpenedDocument>, AppError> {
+pub async fn open_document(
+    app: tauri::AppHandle,
+    files: tauri::State<'_, DocumentFiles>,
+) -> Result<Option<OpenedDocument>, AppError> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
@@ -69,7 +75,9 @@ pub async fn open_document(app: tauri::AppHandle) -> Result<Option<OpenedDocumen
     let path = picked
         .into_path()
         .map_err(|e| AppError::Dialog(e.to_string()))?;
-    load_document(&path).map(Some)
+    let mut opened = load_document(&path)?;
+    opened.handle = files.register(path);
+    Ok(Some(opened))
 }
 
 /// 파일 확인 → 크기 제한 읽기 → 디코딩 → 파싱 → 검증
@@ -83,14 +91,81 @@ pub fn load_document(path: &Path) -> Result<OpenedDocument, AppError> {
     if !issues.is_empty() {
         return Err(AppError::Invalid(issues));
     }
-    let file_name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
     Ok(OpenedDocument {
-        file_name,
+        file_name: file_name_of(path),
         document,
+        handle: 0,
     })
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SavedDocument {
+    pub file_name: String,
+    pub handle: u32,
+}
+
+/// 문서를 저장한다. `handle`이 있고 `save_as`가 아니면 그 파일에 덮어쓰고,
+/// 아니면 OS 대화상자로 위치를 받는다. 사용자가 취소하면 `None`.
+/// 검증을 통과하지 못한 문서는 저장하지 않는다.
+#[tauri::command]
+pub async fn save_document(
+    app: tauri::AppHandle,
+    files: tauri::State<'_, DocumentFiles>,
+    document: ErdDocument,
+    handle: Option<u32>,
+    save_as: bool,
+) -> Result<Option<SavedDocument>, AppError> {
+    let issues = validate(&document);
+    if !issues.is_empty() {
+        return Err(AppError::Invalid(issues));
+    }
+
+    let existing = handle.filter(|_| !save_as).and_then(|h| files.path(h));
+    let path = match existing {
+        Some(path) => path,
+        None => {
+            let default_name = format!(
+                "{}.erd.json",
+                document
+                    .name
+                    .as_deref()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or("diagram")
+                    .replace(['/', '\\', ':'], "_")
+            );
+            let picked = tauri::async_runtime::spawn_blocking(move || {
+                app.dialog()
+                    .file()
+                    .set_title("ERD 파일 저장")
+                    .add_filter("ERD 문서", &["json"])
+                    .set_file_name(default_name)
+                    .blocking_save_file()
+            })
+            .await
+            .map_err(|e| AppError::Dialog(e.to_string()))?;
+            let Some(picked) = picked else {
+                return Ok(None);
+            };
+            with_document_extension(
+                picked
+                    .into_path()
+                    .map_err(|e| AppError::Dialog(e.to_string()))?,
+            )
+        }
+    };
+
+    let to_write = document;
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write_document(&target, &to_write))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e)))??;
+
+    Ok(Some(SavedDocument {
+        file_name: file_name_of(&path),
+        handle: files.register(path),
+    }))
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

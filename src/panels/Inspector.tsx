@@ -1,12 +1,31 @@
-import { Check, GitFork, Table2 } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  GitFork,
+  Plus,
+  Table2,
+  Trash2,
+} from "lucide-react";
 import { type ReactNode, useState } from "react";
+import type { Column } from "../bindings/Column";
 import type { ErdDocument } from "../bindings/ErdDocument";
+import type { ReferentialAction } from "../bindings/ReferentialAction";
 import type { Relationship } from "../bindings/Relationship";
 import type { Table } from "../bindings/Table";
 import { Badge } from "../components/Badge";
 import { particle } from "../lib/korean";
 import { HEADER_COLOR_LABEL, HEADER_COLORS, tintVar } from "../lib/tints";
-import { findTable, foreignKeyTargets, isNotNull, resolveOptionality } from "../model/barker";
+import {
+  attributeMarker,
+  findTable,
+  foreignKeyTargets,
+  isNotNull,
+  resolveOptionality,
+} from "../model/barker";
+import type { RelationshipPatch } from "../model/edit";
 import { nameModeOf, useDiagramStore } from "../model/store";
 
 /** 오른쪽 패널: 선택한 테이블 또는 관계의 속성 */
@@ -22,7 +41,7 @@ export function Inspector() {
     selection?.kind === "relationship" ? document.relationships[selection.index] : undefined;
 
   return (
-    <aside className="flex min-h-0 flex-col border-l border-line bg-surface">
+    <aside className="flex min-h-0 min-w-0 flex-col border-l border-line bg-surface">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
         <Tab active={!!table} icon={<Table2 size={14} />} label="테이블 속성" />
         <Tab active={!!relationship} icon={<GitFork size={14} />} label="관계 속성" />
@@ -30,15 +49,41 @@ export function Inspector() {
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {table ? (
           <TableProperties key={table.name} table={table} document={document} />
-        ) : relationship ? (
-          <RelationshipProperties relationship={relationship} document={document} />
+        ) : relationship && selection?.kind === "relationship" ? (
+          <RelationshipProperties
+            key={selection.index}
+            index={selection.index}
+            relationship={relationship}
+            document={document}
+          />
         ) : (
-          <p className="px-1 py-6 text-center text-[12px] text-ink-3">
-            캔버스에서 테이블이나 관계선을 선택하세요.
-          </p>
+          <EmptyHelp />
         )}
       </div>
     </aside>
+  );
+}
+
+function EmptyHelp() {
+  return (
+    <div className="space-y-3 px-1 py-4 text-[12px] text-ink-3">
+      <p className="text-center">캔버스에서 테이블이나 관계선을 선택하세요.</p>
+      <ul className="space-y-1.5 rounded-lg border border-line p-3 leading-5">
+        <li>
+          <b className="text-ink-2">테이블 추가</b> — 툴바 버튼
+        </li>
+        <li>
+          <b className="text-ink-2">관계 만들기</b> — 카드 오른쪽 파란 점을 자식 테이블로 끌기, 또는
+          툴바 &lsquo;관계 생성&rsquo; 후 부모 → 자식 클릭
+        </li>
+        <li>
+          <b className="text-ink-2">삭제</b> — 선택 후 Delete 키
+        </li>
+        <li>
+          <b className="text-ink-2">되돌리기</b> — ⌘Z / Ctrl+Z
+        </li>
+      </ul>
+    </div>
   );
 }
 
@@ -82,19 +127,67 @@ function FieldLabel({ children }: { children: ReactNode }) {
 const inputClass =
   "h-[26px] w-full rounded-md border border-line bg-field px-2 text-[12px] outline-none focus:border-focus";
 
+/** 입력을 마칠 때(Enter·포커스 이동) 반영하는 칸. 실패하면 원래 값으로 돌린다 */
+function CommitInput({
+  value,
+  onCommit,
+  className,
+  autoFocus,
+  list,
+  ariaLabel,
+}: {
+  value: string;
+  onCommit: (next: string) => string | null;
+  className?: string;
+  autoFocus?: boolean;
+  list?: string;
+  ariaLabel?: string;
+}) {
+  const showNotice = useDiagramStore((s) => s.showNotice);
+  const [draft, setDraft] = useState(value);
+  const commit = () => {
+    if (draft === value) return;
+    const error = onCommit(draft);
+    if (error) {
+      showNotice({ tone: "error", title: error });
+      setDraft(value);
+    }
+  };
+  return (
+    <input
+      className={className}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+        if (e.key === "Escape") setDraft(value);
+      }}
+      spellCheck={false}
+      autoFocus={autoFocus}
+      list={list}
+      aria-label={ariaLabel}
+    />
+  );
+}
+
+// ───────────── 테이블 ─────────────
+
 function TableProperties({ table, document }: { table: Table; document: ErdDocument }) {
   const updateTable = useDiagramStore((s) => s.updateTable);
   const renameTable = useDiagramStore((s) => s.renameTable);
-  const showNotice = useDiagramStore((s) => s.showNotice);
-  const [physical, setPhysical] = useState(table.name);
+  const addColumn = useDiagramStore((s) => s.addColumn);
+  const deleteTable = useDiagramStore((s) => s.deleteTable);
   const fkTargets = foreignKeyTargets(document, table);
   const pkColumns = table.columns.filter((c) => c.pk).map((c) => c.name);
+  const [open, setOpen] = useState<number | null>(null);
+  const [focusNew, setFocusNew] = useState(false);
 
-  const commitRename = () => {
-    const error = renameTable(table.name, physical);
-    if (error) {
-      showNotice({ tone: "error", title: error });
-      setPhysical(table.name);
+  const add = () => {
+    const index = addColumn(table.name);
+    if (index !== null) {
+      setOpen(index);
+      setFocusNew(true);
     }
   };
 
@@ -102,28 +195,26 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
     <>
       <Section title="기본 정보">
         <FieldLabel>물리명 (PHYSICAL NAME)</FieldLabel>
-        <input
+        <CommitInput
+          key={table.name}
           className={`${inputClass} mb-2.5 font-mono font-semibold`}
-          value={physical}
-          onChange={(e) => setPhysical(e.target.value)}
-          onBlur={commitRename}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") e.currentTarget.blur();
-            if (e.key === "Escape") setPhysical(table.name);
-          }}
-          spellCheck={false}
+          value={table.name}
+          onCommit={(next) => renameTable(table.name, next)}
+          ariaLabel="테이블 물리명"
         />
         <FieldLabel>논리명 (LOGICAL NAME)</FieldLabel>
         <input
           className={`${inputClass} mb-2.5`}
           value={table.logicalName ?? ""}
-          onChange={(e) => updateTable(table.name, { logicalName: e.target.value || undefined })}
+          onChange={(e) => updateTable(table.name, { logicalName: e.target.value })}
+          aria-label="테이블 논리명"
         />
         <FieldLabel>코멘트 / 설명</FieldLabel>
         <textarea
           className={`${inputClass} mb-2.5 h-16 resize-none py-1.5`}
           value={table.comment ?? ""}
-          onChange={(e) => updateTable(table.name, { comment: e.target.value || undefined })}
+          onChange={(e) => updateTable(table.name, { comment: e.target.value })}
+          aria-label="테이블 코멘트"
         />
         <FieldLabel>헤더 색상</FieldLabel>
         <div className="flex flex-wrap gap-1.5">
@@ -150,49 +241,45 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
       </Section>
 
       <Section
-        title="컬럼 목록"
-        aside={<span className="font-mono text-[11px] text-ink-3">{table.columns.length}</span>}
+        title={`컬럼 ${table.columns.length}`}
+        aside={
+          <button
+            type="button"
+            onClick={add}
+            className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-[12px] hover:bg-hover"
+          >
+            <Plus size={13} />
+            컬럼 추가
+          </button>
+        }
       >
-        <ul className="-mx-1">
-          {table.columns.map((col) => {
-            const target = fkTargets.get(col.name.toLowerCase());
-            return (
-              <li key={col.name} className="rounded-md px-1 py-1.5 hover:bg-hover">
-                <div className="flex min-w-0 items-baseline gap-1.5">
-                  <span className="shrink-0 font-mono text-[12px] font-semibold">{col.name}</span>
-                  {col.logicalName ? (
-                    <span className="min-w-0 truncate text-[11px] text-ink-3">
-                      ({col.logicalName})
-                    </span>
-                  ) : null}
-                  <span
-                    className="ml-auto max-w-[55%] min-w-0 truncate font-mono text-[11px] text-ink-2"
-                    title={col.type}
-                  >
-                    {col.type}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center gap-1">
-                  {col.pk ? <Badge tone="pk">PK</Badge> : null}
-                  {target ? <Badge tone="fk">FK</Badge> : null}
-                  {isNotNull(col) ? <Badge tone="neutral">NN</Badge> : null}
-                  {col.unique && !col.pk ? <Badge tone="uq">UQ</Badge> : null}
-                  {col.autoIncrement ? <Badge tone="neutral">AI</Badge> : null}
-                  {col.default ? (
-                    <span className="truncate font-mono text-[10px] text-ink-3">
-                      기본값 {col.default}
-                    </span>
-                  ) : null}
-                  {target ? (
-                    <span className="ml-auto truncate font-mono text-[10px] text-ink-3">
-                      → {target}
-                    </span>
-                  ) : null}
-                </div>
-              </li>
-            );
-          })}
+        {table.columns.length === 0 ? (
+          <p className="text-[12px] text-ink-3">컬럼이 없습니다.</p>
+        ) : null}
+        <ul className="-mx-1 space-y-0.5">
+          {table.columns.map((col, i) => (
+            <ColumnRow
+              key={`${i}:${table.columns.length}`}
+              table={table}
+              column={col}
+              index={i}
+              fkTarget={fkTargets.get(col.name.toLowerCase())}
+              open={open === i}
+              autoFocus={focusNew && open === i}
+              onToggle={() => {
+                setFocusNew(false);
+                setOpen(open === i ? null : i);
+              }}
+              onMoved={(to) => setOpen(to)}
+              onDeleted={() => setOpen(null)}
+            />
+          ))}
         </ul>
+        <datalist id="mysql-types">
+          {MYSQL_TYPES.map((t) => (
+            <option key={t} value={t} />
+          ))}
+        </datalist>
       </Section>
 
       <Section title="인덱스 및 제약조건">
@@ -214,7 +301,285 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
           ) : null}
         </ul>
       </Section>
+
+      <DangerButton label="테이블 삭제" onClick={() => deleteTable(table.name)} />
     </>
+  );
+}
+
+const MYSQL_TYPES = [
+  "BIGINT",
+  "BIGINT UNSIGNED",
+  "INT",
+  "INT UNSIGNED",
+  "SMALLINT",
+  "TINYINT",
+  "TINYINT(1)",
+  "DECIMAL(12,2)",
+  "DOUBLE",
+  "VARCHAR(50)",
+  "VARCHAR(100)",
+  "VARCHAR(255)",
+  "CHAR(1)",
+  "TEXT",
+  "MEDIUMTEXT",
+  "LONGTEXT",
+  "DATE",
+  "DATETIME",
+  "TIMESTAMP",
+  "TIME",
+  "BOOLEAN",
+  "JSON",
+  "BLOB",
+  "ENUM('Y','N')",
+];
+
+function ColumnRow({
+  table,
+  column: col,
+  index,
+  fkTarget,
+  open,
+  autoFocus,
+  onToggle,
+  onMoved,
+  onDeleted,
+}: {
+  table: Table;
+  column: Column;
+  index: number;
+  fkTarget: string | undefined;
+  open: boolean;
+  autoFocus: boolean;
+  onToggle: () => void;
+  onMoved: (to: number) => void;
+  onDeleted: () => void;
+}) {
+  const updateColumn = useDiagramStore((s) => s.updateColumn);
+  const moveColumn = useDiagramStore((s) => s.moveColumn);
+  const deleteColumn = useDiagramStore((s) => s.deleteColumn);
+  const showNotice = useDiagramStore((s) => s.showNotice);
+  const marker = attributeMarker(col);
+
+  const patch = (p: Partial<Column>) => {
+    const error = updateColumn(table.name, index, p);
+    if (error) showNotice({ tone: "error", title: error });
+  };
+
+  return (
+    <li className={`rounded-md ${open ? "bg-field ring-1 ring-line" : "hover:bg-hover"}`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full min-w-0 items-center gap-1.5 px-1.5 py-1.5 text-left"
+      >
+        {open ? (
+          <ChevronDown size={12} className="shrink-0 text-ink-3" />
+        ) : (
+          <ChevronRight size={12} className="shrink-0 text-ink-3" />
+        )}
+        <span
+          className={`w-3 shrink-0 text-center font-mono text-[12px] font-bold ${
+            marker === "#" ? "text-pk" : "text-ink-3"
+          }`}
+        >
+          {marker}
+        </span>
+        <span className="min-w-0 truncate font-mono text-[12px] font-semibold">{col.name}</span>
+        {col.logicalName ? (
+          <span className="min-w-0 truncate text-[11px] text-ink-3">{col.logicalName}</span>
+        ) : null}
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {fkTarget ? <Badge tone="fk">FK</Badge> : null}
+          <span className="max-w-[88px] truncate font-mono text-[11px] text-ink-2" title={col.type}>
+            {col.type}
+          </span>
+        </span>
+      </button>
+
+      {open ? (
+        <div className="space-y-2 px-2 pt-0.5 pb-2.5">
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <FieldLabel>물리명</FieldLabel>
+              <CommitInput
+                key={col.name}
+                className={`${inputClass} bg-surface font-mono`}
+                value={col.name}
+                onCommit={(next) => updateColumn(table.name, index, { name: next })}
+                autoFocus={autoFocus}
+                ariaLabel="컬럼 물리명"
+              />
+            </label>
+            <label>
+              <FieldLabel>논리명</FieldLabel>
+              <input
+                className={`${inputClass} bg-surface`}
+                value={col.logicalName ?? ""}
+                onChange={(e) => patch({ logicalName: e.target.value })}
+                aria-label="컬럼 논리명"
+              />
+            </label>
+          </div>
+          <label className="block">
+            <FieldLabel>데이터 타입</FieldLabel>
+            <CommitInput
+              key={col.type}
+              className={`${inputClass} bg-surface font-mono`}
+              value={col.type}
+              onCommit={(next) => updateColumn(table.name, index, { type: next.toUpperCase() })}
+              list="mysql-types"
+              ariaLabel="데이터 타입"
+            />
+          </label>
+          <div className="flex flex-wrap gap-1">
+            <Toggle label="PK" active={!!col.pk} onClick={() => patch({ pk: !col.pk })} />
+            <Toggle
+              label="NOT NULL"
+              active={isNotNull(col)}
+              disabled={!!col.pk}
+              title={col.pk ? "기본 키는 항상 NOT NULL입니다" : undefined}
+              onClick={() => patch({ nullable: !col.nullable })}
+            />
+            <Toggle
+              label="UNIQUE"
+              active={!!col.unique}
+              onClick={() => patch({ unique: !col.unique })}
+            />
+            <Toggle
+              label="AUTO_INCREMENT"
+              active={!!col.autoIncrement}
+              onClick={() => patch({ autoIncrement: !col.autoIncrement })}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <label>
+              <FieldLabel>기본값</FieldLabel>
+              <input
+                className={`${inputClass} bg-surface font-mono`}
+                value={col.default ?? ""}
+                onChange={(e) => patch({ default: e.target.value })}
+                placeholder="없음"
+                spellCheck={false}
+                aria-label="기본값"
+              />
+            </label>
+            <label>
+              <FieldLabel>코멘트</FieldLabel>
+              <input
+                className={`${inputClass} bg-surface`}
+                value={col.comment ?? ""}
+                onChange={(e) => patch({ comment: e.target.value })}
+                aria-label="컬럼 코멘트"
+              />
+            </label>
+          </div>
+          {fkTarget ? <p className="font-mono text-[11px] text-ink-3">FK → {fkTarget}</p> : null}
+          <div className="flex items-center gap-1 pt-0.5">
+            <SmallButton
+              label="위로"
+              icon={<ArrowUp size={13} />}
+              disabled={index === 0}
+              onClick={() => {
+                const to = moveColumn(table.name, index, -1);
+                if (to !== null) onMoved(to);
+              }}
+            />
+            <SmallButton
+              label="아래로"
+              icon={<ArrowDown size={13} />}
+              disabled={index === table.columns.length - 1}
+              onClick={() => {
+                const to = moveColumn(table.name, index, 1);
+                if (to !== null) onMoved(to);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                deleteColumn(table.name, index);
+                onDeleted();
+              }}
+              className="ml-auto flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-danger hover:bg-danger/10"
+            >
+              <Trash2 size={13} />
+              컬럼 삭제
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function Toggle({
+  label,
+  active,
+  disabled,
+  title,
+  onClick,
+}: {
+  label: string;
+  active: boolean;
+  disabled?: boolean;
+  title?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-pressed={active}
+      className={`h-6 rounded-md border px-2 font-mono text-[11px] ${
+        active
+          ? "border-accent bg-accent-soft font-semibold text-accent"
+          : "border-line bg-surface text-ink-2 hover:text-ink"
+      } disabled:cursor-not-allowed disabled:opacity-60`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function SmallButton({
+  label,
+  icon,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  icon: ReactNode;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className="flex size-6 items-center justify-center rounded-md border border-line bg-surface text-ink-2 hover:text-ink disabled:opacity-40"
+    >
+      {icon}
+    </button>
+  );
+}
+
+function DangerButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-danger/40 text-[12px] text-danger hover:bg-danger/10"
+    >
+      <Trash2 size={14} />
+      {label}
+      <span className="text-ink-3">(Delete · 되돌리기 가능)</span>
+    </button>
   );
 }
 
@@ -238,13 +603,28 @@ function IndexRow({
   );
 }
 
+// ───────────── 관계 ─────────────
+
+const ACTIONS: ReferentialAction[] = [
+  "RESTRICT",
+  "CASCADE",
+  "SET NULL",
+  "NO ACTION",
+  "SET DEFAULT",
+];
+
 function RelationshipProperties({
+  index,
   relationship: rel,
   document,
 }: {
+  index: number;
   relationship: Relationship;
   document: ErdDocument;
 }) {
+  const updateRelationship = useDiagramStore((s) => s.updateRelationship);
+  const deleteRelationship = useDiagramStore((s) => s.deleteRelationship);
+  const showNotice = useDiagramStore((s) => s.showNotice);
   const logical = nameModeOf(document) === "logical";
   const label = (name: string) => {
     const t = findTable(document, name);
@@ -254,6 +634,11 @@ function RelationshipProperties({
   const parent = label(rel.to.table);
   const opt = resolveOptionality(document, rel);
   const many = rel.cardinality === "many-to-one";
+
+  const update = (patch: RelationshipPatch) => {
+    const error = updateRelationship(index, patch);
+    if (error) showNotice({ tone: "error", title: error });
+  };
 
   const childSentence =
     opt.from === "mandatory"
@@ -267,37 +652,141 @@ function RelationshipProperties({
       ? `각 ${particle(parent, "은", "는")} 반드시 하나의 ${particle(child, "을", "를")} 가진다.`
       : `각 ${particle(parent, "은", "는")} 하나의 ${particle(child, "을", "를")} 가질 수 있다.`;
 
-  const rows: [string, ReactNode][] = [
-    ["자식 (FK)", <Mono key="from">{`${rel.from.table}.${rel.from.columns.join(", ")}`}</Mono>],
-    ["부모 (참조)", <Mono key="to">{`${rel.to.table}.${rel.to.columns.join(", ")}`}</Mono>],
-    ["차수", many ? "1 : N" : "1 : 1"],
-    ["자식 쪽", opt.from === "mandatory" ? "필수 (실선)" : "선택 (점선)"],
-    ["부모 쪽", opt.to === "mandatory" ? "필수 (실선)" : "선택 (점선)"],
-    ["식별 관계", rel.identifying ? "예 (UID 바)" : "아니요"],
-    ["ON DELETE", <Mono key="del">{rel.onDelete ?? "—"}</Mono>],
-    ["ON UPDATE", <Mono key="upd">{rel.onUpdate ?? "—"}</Mono>],
-  ];
-
   return (
     <>
       <Section title="바커 읽기">
         <p className="text-[13px] leading-5">{childSentence}</p>
         <p className="mt-1 text-[13px] leading-5">{parentSentence}</p>
       </Section>
-      <Section title="관계 정보">
-        <dl className="grid grid-cols-[88px_1fr] gap-x-2 gap-y-1.5 text-[12px]">
-          {rows.map(([k, v]) => (
-            <div key={k} className="contents">
-              <dt className="text-ink-2">{k}</dt>
-              <dd className="min-w-0 truncate">{v}</dd>
-            </div>
-          ))}
+
+      <Section title="관계 설정">
+        <div className="space-y-2.5">
+          <Choice
+            label="차수"
+            value={rel.cardinality}
+            options={[
+              ["many-to-one", "1 : N"],
+              ["one-to-one", "1 : 1"],
+            ]}
+            onChange={(cardinality) => update({ cardinality })}
+          />
+          <Choice
+            label="식별 관계"
+            value={rel.identifying ? "yes" : "no"}
+            options={[
+              ["no", "비식별"],
+              ["yes", "식별 (FK가 PK)"],
+            ]}
+            onChange={(v) => update({ identifying: v === "yes" })}
+          />
+          <Choice
+            label={`자식 쪽 (${rel.from.table})`}
+            value={opt.from}
+            options={[
+              ["mandatory", "필수 · 실선"],
+              ["optional", "선택 · 점선"],
+            ]}
+            onChange={(v) => update({ childOptional: v === "optional" })}
+          />
+          <Choice
+            label={`부모 쪽 (${rel.to.table})`}
+            value={opt.to}
+            options={[
+              ["mandatory", "필수 · 실선"],
+              ["optional", "선택 · 점선"],
+            ]}
+            onChange={(v) => update({ parentOptional: v === "optional" })}
+          />
+          <div className="grid grid-cols-2 gap-2">
+            <ActionSelect
+              label="ON DELETE"
+              value={rel.onDelete}
+              onChange={(onDelete) => update({ onDelete })}
+            />
+            <ActionSelect
+              label="ON UPDATE"
+              value={rel.onUpdate}
+              onChange={(onUpdate) => update({ onUpdate })}
+            />
+          </div>
+        </div>
+      </Section>
+
+      <Section title="연결 컬럼">
+        <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1.5 text-[12px]">
+          <dt className="text-ink-2">자식 (FK)</dt>
+          <dd className="min-w-0 truncate font-mono">
+            {rel.from.table}.{rel.from.columns.join(", ")}
+          </dd>
+          <dt className="text-ink-2">부모 (참조)</dt>
+          <dd className="min-w-0 truncate font-mono">
+            {rel.to.table}.{rel.to.columns.join(", ")}
+          </dd>
         </dl>
       </Section>
+
+      <DangerButton label="관계 삭제" onClick={() => deleteRelationship(index)} />
     </>
   );
 }
 
-function Mono({ children }: { children: string }) {
-  return <span className="font-mono text-[12px]">{children}</span>;
+function Choice<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: [T, string][];
+  onChange: (value: T) => void;
+}) {
+  return (
+    <div>
+      <FieldLabel>{label}</FieldLabel>
+      <div className="grid grid-cols-2 rounded-md border border-line bg-field p-0.5" role="group">
+        {options.map(([v, text]) => (
+          <button
+            key={v}
+            type="button"
+            onClick={() => v !== value && onChange(v)}
+            aria-pressed={v === value}
+            className={`h-6 rounded text-[12px] ${
+              v === value ? "bg-accent font-medium text-white" : "text-ink-2 hover:text-ink"
+            }`}
+          >
+            {text}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ActionSelect({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: ReferentialAction | undefined;
+  onChange: (value: ReferentialAction | null) => void;
+}) {
+  return (
+    <label>
+      <FieldLabel>{label}</FieldLabel>
+      <select
+        className={`${inputClass} font-mono`}
+        value={value ?? ""}
+        onChange={(e) => onChange((e.target.value || null) as ReferentialAction | null)}
+      >
+        <option value="">지정 안 함</option>
+        {ACTIONS.map((a) => (
+          <option key={a} value={a}>
+            {a}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
 }

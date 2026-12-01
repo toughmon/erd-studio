@@ -2,6 +2,7 @@ import {
   Background,
   BackgroundVariant,
   ConnectionMode,
+  type FinalConnectionState,
   MiniMap,
   type Node,
   type NodeChange,
@@ -13,13 +14,14 @@ import {
   useViewport,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { Grid3x3, Maximize, Minus, Plus } from "lucide-react";
+import { Grid3x3, Maximize, Minus, Plus, Waypoints, X } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import { TINT_HEX } from "../lib/tints";
 import { findTable, foreignKeyTargets, resolveOptionality, sameName } from "../model/barker";
 import { NODE_WIDTH } from "../model/layout";
+import type { RelationKind } from "../model/edit";
 import { nameModeOf, type Selection, useDiagramStore } from "../model/store";
 import { BarkerEdge, type BarkerEdgeType } from "./BarkerEdge";
 import { EntityNode, type EntityNodeType } from "./EntityNode";
@@ -28,10 +30,16 @@ const nodeTypes = { entity: EntityNode };
 const edgeTypes = { barker: BarkerEdge };
 const GRID = 16;
 
+type NodeContext = {
+  selection: Selection;
+  nameMode: NameMode;
+  connectMode: boolean;
+  pendingParent: string | null;
+};
+
 function buildNodes(
   doc: ErdDocument,
-  selection: Selection,
-  nameMode: NameMode,
+  { selection, nameMode, connectMode, pendingParent }: NodeContext,
   prev: EntityNodeType[],
 ): EntityNodeType[] {
   const prevById = new Map(prev.map((n) => [n.id, n]));
@@ -47,6 +55,8 @@ function buildNodes(
         table,
         nameMode,
         fkColumns: new Set(foreignKeyTargets(doc, table).keys()),
+        connectMode,
+        pending: pendingParent === table.name,
       },
     };
   });
@@ -72,22 +82,49 @@ export function Canvas() {
   const selection = useDiagramStore((s) => s.selection);
   const select = useDiagramStore((s) => s.select);
   const moveTable = useDiagramStore((s) => s.moveTable);
+  const tool = useDiagramStore((s) => s.tool);
+  const pendingParent = useDiagramStore((s) => s.pendingParent);
+  const pickForRelationship = useDiagramStore((s) => s.pickForRelationship);
+  const connect = useDiagramStore((s) => s.connect);
+  const showNotice = useDiagramStore((s) => s.showNotice);
   const nameMode = nameModeOf(document);
+  const connectMode = tool === "relationship";
   const [snap, setSnap] = useState(true);
 
   // React Flow가 측정한 크기·드래그 중 위치는 로컬 노드에 두고, 문서가 바뀌면 다시 맞춘다
+  const context: NodeContext = { selection, nameMode, connectMode, pendingParent };
   const [nodes, setNodes, applyChanges] = useNodesState<EntityNodeType>(
-    buildNodes(document, selection, nameMode, []),
+    buildNodes(document, context, []),
   );
-  const [synced, setSynced] = useState({ document, selection, nameMode });
+  const [synced, setSynced] = useState({ document, ...context });
   if (
     synced.document !== document ||
     synced.selection !== selection ||
-    synced.nameMode !== nameMode
+    synced.nameMode !== nameMode ||
+    synced.connectMode !== connectMode ||
+    synced.pendingParent !== pendingParent
   ) {
-    setSynced({ document, selection, nameMode });
-    setNodes((prev) => buildNodes(document, selection, nameMode, prev));
+    setSynced({ document, ...context });
+    setNodes((prev) => buildNodes(document, context, prev));
   }
+
+  /** 연결 점을 끌어 다른 테이블 위에 놓으면 관계를 만든다 (끈 쪽이 부모) */
+  const onConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      const parent = state.fromNode?.id;
+      if (!parent) return;
+      const point = "changedTouches" in event ? event.changedTouches[0] : event;
+      if (!point) return;
+      const dropped = window.document
+        .elementFromPoint(point.clientX, point.clientY)
+        ?.closest<HTMLElement>(".react-flow__node")?.dataset.id;
+      const child = dropped ?? state.toNode?.id;
+      if (!child || child === parent) return;
+      const error = connect(parent, child);
+      if (error) showNotice({ tone: "error", title: error });
+    },
+    [connect, showNotice],
+  );
 
   const onNodesChange = useCallback(
     (changes: NodeChangeset<EntityNodeType>) => {
@@ -134,14 +171,20 @@ export function Canvas() {
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
-        onNodeClick={(_, node) => select({ kind: "table", name: node.id })}
+        onNodeClick={(_, node) =>
+          connectMode ? pickForRelationship(node.id) : select({ kind: "table", name: node.id })
+        }
         onEdgeClick={(_, edge) => select({ kind: "relationship", index: Number(edge.id.slice(4)) })}
-        onPaneClick={() => select(null)}
+        onPaneClick={() =>
+          connectMode ? useDiagramStore.setState({ pendingParent: null }) : select(null)
+        }
+        onConnectEnd={onConnectEnd}
         onNodeDragStop={(_, __, dragged) => {
           for (const n of dragged) moveTable(n.id, n.position);
         }}
         connectionMode={ConnectionMode.Loose}
-        nodesConnectable={false}
+        nodesConnectable
+        nodesDraggable={!connectMode}
         snapToGrid={snap}
         snapGrid={[GRID, GRID]}
         minZoom={0.2}
@@ -153,6 +196,7 @@ export function Canvas() {
       >
         <Background variant={BackgroundVariant.Dots} gap={GRID} size={1.2} />
         <ZoomPanel snap={snap} onToggleSnap={() => setSnap((v) => !v)} />
+        {connectMode ? <RelationshipHint pendingParent={pendingParent} /> : null}
         <MiniMap
           pannable
           zoomable
@@ -164,10 +208,76 @@ export function Canvas() {
       {isEmpty ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
           <p className="text-[13px] text-ink-2">아직 테이블이 없습니다.</p>
-          <p className="text-[12px] text-ink-3">툴바의 &lsquo;테이블 추가&rsquo;로 시작하세요.</p>
+          <p className="text-[12px] text-ink-3">
+            툴바의 &lsquo;테이블 추가&rsquo;로 시작하세요. 카드 오른쪽 점을 다른 카드로 끌면 관계가
+            만들어집니다.
+          </p>
         </div>
       ) : null}
     </main>
+  );
+}
+
+const RELATION_KINDS: { label: string; kind: RelationKind }[] = [
+  { label: "비식별 1:N", kind: { identifying: false, cardinality: "many-to-one" } },
+  { label: "식별 1:N", kind: { identifying: true, cardinality: "many-to-one" } },
+  { label: "비식별 1:1", kind: { identifying: false, cardinality: "one-to-one" } },
+];
+
+/** 관계 도구 안내: 순서 안내와 관계 종류 선택 */
+function RelationshipHint({ pendingParent }: { pendingParent: string | null }) {
+  const relationKind = useDiagramStore((s) => s.relationKind);
+  const setRelationKind = useDiagramStore((s) => s.setRelationKind);
+  const setTool = useDiagramStore((s) => s.setTool);
+
+  return (
+    <Panel position="top-center">
+      <div className="flex items-center gap-3 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] whitespace-nowrap shadow-popover">
+        <Waypoints size={14} className="text-accent" aria-hidden />
+        <span className="text-ink">
+          {pendingParent ? (
+            <>
+              부모 <span className="font-mono font-semibold">{pendingParent}</span> → 자식 테이블을
+              클릭하세요
+            </>
+          ) : (
+            "부모 테이블을 클릭하세요"
+          )}
+        </span>
+        <div
+          className="flex items-center rounded-md border border-line bg-field p-0.5"
+          role="group"
+        >
+          {RELATION_KINDS.map(({ label, kind }) => {
+            const active =
+              relationKind.identifying === kind.identifying &&
+              relationKind.cardinality === kind.cardinality;
+            return (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setRelationKind(kind)}
+                aria-pressed={active}
+                className={`h-6 rounded px-2 ${
+                  active ? "bg-accent font-medium text-white" : "text-ink-2 hover:text-ink"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          onClick={() => setTool("select")}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-ink-3 hover:bg-hover hover:text-ink"
+          title="관계 도구 끄기 (Esc)"
+        >
+          <X size={13} />
+          Esc
+        </button>
+      </div>
+    </Panel>
   );
 }
 

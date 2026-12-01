@@ -10,6 +10,7 @@ import type { ErdDocument } from "../bindings/ErdDocument";
 import type { ImportRequest } from "../bindings/ImportRequest";
 import type { OpenedDocument } from "../bindings/OpenedDocument";
 import type { PickedSource } from "../bindings/PickedSource";
+import type { SavedDocument } from "../bindings/SavedDocument";
 import type { SourceKind } from "../bindings/SourceKind";
 import type { ValidationIssue } from "../bindings/ValidationIssue";
 
@@ -57,6 +58,18 @@ export async function getAppInfo(): Promise<AppInfo | null> {
 /** OS 파일 대화상자로 ERD 문서를 연다. 취소하면 null */
 export function openDocument(): Promise<OpenedDocument | null> {
   return call<OpenedDocument | null>("open_document");
+}
+
+/**
+ * 문서를 저장한다. handle이 있고 saveAs가 아니면 같은 파일에 덮어쓰고, 아니면 저장 위치를 묻는다.
+ * 취소하면 null. 검증에 실패하면 AppError(issues 포함)를 던진다
+ */
+export function saveDocument(
+  document: ErdDocument,
+  handle: number | null,
+  saveAs: boolean,
+): Promise<SavedDocument | null> {
+  return call<SavedDocument | null>("save_document", { document, handle, saveAs });
 }
 
 /** 가져올 SQL·JSON 파일을 OS 대화상자로 고른다. 취소하면 null */

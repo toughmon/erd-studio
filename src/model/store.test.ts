@@ -88,3 +88,68 @@ describe("barker notation", () => {
     expect(resolveOptionality(sampleDoc, selfRel)).toEqual({ from: "optional", to: "optional" });
   });
 });
+
+describe("되돌리기와 저장 상태", () => {
+  beforeEach(() => {
+    state().newDocument();
+  });
+
+  it("편집을 되돌리고 다시 실행한다", () => {
+    const name = state().addTable({ x: 0, y: 0 });
+    state().addColumn(name);
+    expect(state().document.tables[0]!.columns).toHaveLength(2);
+    state().undo();
+    expect(state().document.tables[0]!.columns).toHaveLength(1);
+    state().undo();
+    expect(state().document.tables).toHaveLength(0);
+    expect(state().selection).toBeNull();
+    state().redo();
+    state().redo();
+    expect(state().document.tables[0]!.columns).toHaveLength(2);
+    expect(state().future).toHaveLength(0);
+  });
+
+  it("같은 칸을 연달아 입력하면 되돌리기 한 번으로 묶는다", () => {
+    const name = state().addTable({ x: 0, y: 0 });
+    state().updateTable(name, { logicalName: "회" });
+    state().updateTable(name, { logicalName: "회원" });
+    state().updateTable(name, { comment: "설명" });
+    expect(state().past).toHaveLength(3); // 추가, 논리명, 코멘트
+    state().undo();
+    state().undo();
+    expect(state().document.tables[0]!.logicalName).toBe("새 테이블");
+  });
+
+  it("관계 도구: 부모 → 자식 클릭으로 관계를 만들고 선택 도구로 돌아간다", () => {
+    const parent = state().addTable({ x: 0, y: 0 });
+    const child = state().addTable({ x: 400, y: 0 });
+    state().setTool("relationship");
+    state().pickForRelationship(parent);
+    expect(state().pendingParent).toBe(parent);
+    state().pickForRelationship(child);
+    expect(state().document.relationships).toHaveLength(1);
+    expect(state().selection).toEqual({ kind: "relationship", index: 0 });
+    expect(state().tool).toBe("select");
+  });
+
+  it("편집하면 변경됨, 저장하면 저장됨, 파일에서 연 문서는 저장된 상태로 시작한다", () => {
+    expect(state().dirty).toBe(false);
+    state().addTable({ x: 0, y: 0 });
+    expect(state().dirty).toBe(true);
+    state().markSaved("a.erd.json", 3);
+    expect(state()).toMatchObject({ dirty: false, fileName: "a.erd.json", fileHandle: 3 });
+    state().loadDocument(sampleDoc, "sample.erd.json", 4);
+    expect(state()).toMatchObject({ dirty: false, fileHandle: 4 });
+    expect(state().past).toHaveLength(0);
+    state().loadDocument(sampleDoc, null);
+    expect(state()).toMatchObject({ dirty: true, fileHandle: null });
+  });
+
+  it("선택한 관계를 Delete로 지운다", () => {
+    state().loadDocument(sampleDoc, null);
+    state().select({ kind: "relationship", index: 0 });
+    state().deleteSelection();
+    expect(state().document.relationships).toHaveLength(sampleDoc.relationships.length - 1);
+    expect(state().selection).toBeNull();
+  });
+});

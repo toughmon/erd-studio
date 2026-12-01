@@ -1,6 +1,12 @@
-import { Handle, type Node, type NodeProps, Position as HandlePosition } from "@xyflow/react";
+import {
+  Handle,
+  type Node,
+  type NodeProps,
+  Position as HandlePosition,
+  useUpdateNodeInternals,
+} from "@xyflow/react";
 import { Table2 } from "lucide-react";
-import { memo } from "react";
+import { memo, useEffect } from "react";
 import type { NameMode } from "../bindings/NameMode";
 import type { Table } from "../bindings/Table";
 import { Badge } from "../components/Badge";
@@ -13,6 +19,10 @@ export type EntityNodeData = {
   nameMode: NameMode;
   /** FK 컬럼 이름(소문자) 집합 */
   fkColumns: Set<string>;
+  /** 관계 도구가 켜져 있는지 */
+  connectMode: boolean;
+  /** 관계 도구에서 부모로 고른 테이블인지 */
+  pending: boolean;
 };
 
 export type EntityNodeType = Node<EntityNodeData, "entity">;
@@ -20,19 +30,48 @@ export type EntityNodeType = Node<EntityNodeData, "entity">;
 const MARKER_CLASS = { "#": "text-pk", "*": "text-ink-2", o: "text-ink-3" } as const;
 
 /** 엔티티 카드. 바커 표기: 컬럼 앞 # 식별자, * 필수, o 선택 */
-export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps<EntityNodeType>) {
-  const { table, nameMode, fkColumns } = data;
+export const EntityNode = memo(function EntityNode({
+  id,
+  data,
+  selected,
+}: NodeProps<EntityNodeType>) {
+  const { table, nameMode, fkColumns, connectMode, pending } = data;
+
+  // 컬럼 이름이 바뀌면 관계선이 붙는 점(핸들)의 위치를 다시 잰다.
+  // 이름만 바뀌면 카드 크기가 그대로라 React Flow가 스스로 다시 재지 않는다.
+  const updateNodeInternals = useUpdateNodeInternals();
+  const columnKey = table.columns.map((c) => c.name).join("\u0000");
+  useEffect(() => {
+    updateNodeInternals(id);
+  }, [id, columnKey, updateNodeInternals]);
   const logical = nameMode === "logical";
+  const ring = pending
+    ? "border-pk ring-2 ring-pk"
+    : selected
+      ? "border-accent ring-1 ring-accent"
+      : connectMode
+        ? "border-line hover:border-accent hover:ring-1 hover:ring-accent"
+        : "border-line";
 
   return (
     <div
-      className={`overflow-hidden rounded-[10px] border bg-surface text-ink ${
-        selected ? "border-accent ring-1 ring-accent" : "border-line"
+      className={`relative rounded-[10px] border bg-surface text-ink ${ring} ${
+        connectMode ? "cursor-crosshair" : ""
       }`}
       style={{ width: NODE_WIDTH, borderTopWidth: 3, borderTopColor: tintVar(table.color) }}
     >
+      {/* 끌어서 다른 테이블에 놓으면 관계를 만든다 (이 테이블이 부모) */}
+      <Handle
+        type="source"
+        id="connect"
+        position={HandlePosition.Right}
+        isConnectable
+        className={`erd-connect ${connectMode || selected ? "erd-connect-visible" : ""}`}
+        title="끌어서 자식 테이블에 놓으면 관계를 만듭니다"
+        style={{ top: (NODE_HEADER_HEIGHT - 3) / 2 }}
+      />
       <div
-        className="flex items-center gap-2 border-b border-line px-2.5"
+        className="flex items-center gap-2 overflow-hidden rounded-t-[8px] border-b border-line px-2.5"
         style={{ height: NODE_HEADER_HEIGHT - 3 }}
       >
         <Table2 size={14} className="shrink-0 text-ink-2" aria-hidden />
@@ -53,7 +92,7 @@ export const EntityNode = memo(function EntityNode({ data, selected }: NodeProps
         )}
       </div>
 
-      <div className="py-0.5">
+      <div className="overflow-hidden rounded-b-[10px] py-0.5">
         {table.columns.length === 0 ? (
           <div
             className="flex items-center px-2.5 text-[12px] text-ink-3"

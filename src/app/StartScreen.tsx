@@ -1,5 +1,6 @@
-import { Braces, Database, FilePlus, FolderOpen, Lock, Workflow } from "lucide-react";
+import { Braces, Database, FilePlus, FolderOpen, Lock } from "lucide-react";
 import type { ReactNode } from "react";
+import { AppLogo } from "../components/AppLogo";
 import { useDiagramStore } from "../model/store";
 import { modKey, openFile } from "./actions";
 
@@ -30,9 +31,7 @@ export function StartScreen() {
         </div>
 
         <div className="mb-8 flex flex-col items-center text-center">
-          <div className="mb-3 flex size-14 items-center justify-center rounded-xl border border-line bg-surface">
-            <Workflow size={26} className="text-accent" aria-hidden />
-          </div>
+          <AppLogo size={64} className="mb-3 drop-shadow-sm" />
           <h1 className="text-[20px] leading-7 font-semibold">ERD Studio</h1>
           <p className="mt-1 text-[13px] text-ink-2">
             사내용 오프라인 ERD 편집기 · MySQL · 바커 표기법

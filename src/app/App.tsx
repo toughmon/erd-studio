@@ -1,11 +1,12 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect } from "react";
 import { Canvas } from "../canvas/Canvas";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NoticeToast } from "../components/NoticeToast";
 import { useDiagramStore } from "../model/store";
 import { Inspector } from "../panels/Inspector";
 import { TablePanel } from "../panels/TablePanel";
-import { openFile } from "./actions";
+import { isEditableTarget, newFile, openFile, saveFile } from "./actions";
 import { ImportDialog } from "./ImportDialog";
 import { StartScreen } from "./StartScreen";
 import { StatusBar } from "./StatusBar";
@@ -26,6 +27,7 @@ export function App() {
         </ReactFlowProvider>
       )}
       {importKind ? <ImportDialog kind={importKind} /> : null}
+      <ConfirmDialog />
       <NoticeToast />
     </>
   );
@@ -46,22 +48,52 @@ function Editor() {
   );
 }
 
+/**
+ * ⌘/Ctrl+N 새 문서, O 열기, S 저장, ⇧S 다른 이름으로 저장, Z 되돌리기, ⇧Z·Y 다시 실행,
+ * Delete/Backspace 선택 삭제, Esc 관계 도구 취소. 입력 칸 안에서는 저장 외에는 가로채지 않는다.
+ */
 function useGlobalShortcuts() {
-  const newDocument = useDiagramStore((s) => s.newDocument);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      if (useDiagramStore.getState().importKind) return; // 가져오기 창이 열려 있으면 무시
+      const state = useDiagramStore.getState();
+      if (state.importKind || state.confirm) return; // 창이 떠 있으면 그 창이 키를 받는다
+      const editing = isEditableTarget(e.target);
+      const inEditor = state.screen === "editor";
+      const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
-      if (key === "n") {
-        e.preventDefault();
-        newDocument();
-      } else if (key === "o") {
-        e.preventDefault();
-        void openFile();
+
+      if (mod && !e.altKey) {
+        if (key === "s" && inEditor) {
+          e.preventDefault();
+          void saveFile(e.shiftKey);
+        } else if (key === "n" && !e.shiftKey) {
+          e.preventDefault();
+          newFile();
+        } else if (key === "o" && !e.shiftKey) {
+          e.preventDefault();
+          openFile();
+        } else if (!editing && inEditor && key === "z") {
+          e.preventDefault();
+          if (e.shiftKey) state.redo();
+          else state.undo();
+        } else if (!editing && inEditor && key === "y") {
+          e.preventDefault();
+          state.redo();
+        }
+        return;
+      }
+      if (editing || !inEditor) return;
+      if (e.key === "Delete" || e.key === "Backspace") {
+        if (state.selection) {
+          e.preventDefault();
+          state.deleteSelection();
+        }
+      } else if (e.key === "Escape") {
+        if (state.tool !== "select") state.setTool("select");
+        else state.select(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [newDocument]);
+  }, []);
 }

@@ -159,6 +159,30 @@ textarea {
   background: transparent;
 }
 
+/* 관계 만들기 점: 카드 헤더 오른쪽. 마우스를 올리거나 선택·관계 도구일 때 보인다 */
+.react-flow__handle.erd-connect {
+  width: 12px;
+  height: 12px;
+  right: -7px;
+  border: 2px solid var(--surface);
+  background: var(--accent);
+  opacity: 0;
+  cursor: crosshair;
+  transition: opacity 120ms;
+}
+
+.react-flow__node:hover .erd-connect,
+.react-flow__handle.erd-connect.erd-connect-visible {
+  opacity: 1;
+}
+
+/* 끌고 있는 동안의 연결선 */
+.react-flow__connection-path {
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
 /* 바커 관계선 */
 .erd-edge .erd-stroke {
   stroke: var(--edge);
