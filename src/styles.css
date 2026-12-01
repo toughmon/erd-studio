@@ -200,11 +200,23 @@ textarea {
   transition: opacity 120ms;
 }
 
+/* React Flow는 선에서 테두리(stroke)만 마우스에 반응시키므로, 손잡이는 면 전체가 반응하게 한다 */
+.erd-lane-grip {
+  pointer-events: all;
+}
+
 .erd-end-grip {
+  pointer-events: none;
+}
+
+.erd-grip-hit {
+  fill: transparent;
+  pointer-events: all;
   cursor: move;
 }
 
 .react-flow__edge:hover :is(.erd-lane-grip, .erd-end-grip),
+.erd-end-handle:hover .erd-end-grip,
 .erd-edge.dragging :is(.erd-lane-grip, .erd-end-grip),
 :is(.erd-lane-grip, .erd-end-grip).visible {
   opacity: 1;
