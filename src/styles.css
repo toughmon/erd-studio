@@ -39,6 +39,7 @@
   --edge: #5f6b7d;
   --edge-active: #4f46e5;
   --edge-related: #0d9488;
+  --crow-rim: transparent;
 
   /* 엔티티 헤더 색 (업무 영역) */
   --tint-slate: #64748b;
@@ -81,6 +82,7 @@
   --edge: #64748b;
   --edge-active: #818cf8;
   --edge-related: #2dd4bf;
+  --crow-rim: #4b587a;
 
   --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-modal: 0 16px 32px rgba(0, 0, 0, 0.5);

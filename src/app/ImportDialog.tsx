@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { AcpProgress } from "../bindings/AcpProgress";
+import { CROW_FOOT_CENTER, PixelCrow } from "../components/PixelCrow";
+import { CROW_COLS, CROW_ROWS } from "../components/pixelCrowSprite";
 import type { AcpStatus } from "../bindings/AcpStatus";
 import type { SourceKind } from "../bindings/SourceKind";
 import {
@@ -228,7 +230,12 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
           <AgentStatusLine status={status} />
 
           {phase.kind === "running" ? (
-            <ProgressView last={phase.last} tracker={phase.tracker} startedAt={phase.startedAt} />
+            <ProgressView
+              kind={kind}
+              last={phase.last}
+              tracker={phase.tracker}
+              startedAt={phase.startedAt}
+            />
           ) : (
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2 text-[12px]">
@@ -301,7 +308,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
               ) : (
                 <Sparkles size={14} />
               )}
-              Claude Code로 변환
+              {running ? "변환 중…" : "Claude Code로 변환"}
             </button>
           </div>
         </footer>
@@ -351,11 +358,40 @@ function stepOf(stage: ImportProgress["stage"]): number {
   }
 }
 
-function ProgressView({
+/** 진행 화면 까마귀 크기 (한 칸 = 4px) */
+const CROW_SCALE = 4;
+/** 까마귀 그림 위쪽의 빈 칸 수 (뛰어오를 자리). 말풍선은 이만큼 내려 머리 바로 위에 둔다 */
+const CROW_HEADROOM = 4;
+/** 말풍선이 차지하는 높이 (머리 위 빈 칸과 겹치는 부분을 뺀 만큼) */
+const BUBBLE_SPACE = 12;
+
+/** 까마귀가 말풍선으로 알려 주는 지금 하는 일 */
+function crowSays(stage: ImportProgress["stage"], kind: SourceKind): string {
+  switch (stage) {
+    case "pending":
+    case "starting":
+      return "에이전트를 깨우는 중";
+    case "connected":
+      return "Claude Code와 연결했어요";
+    case "requesting":
+    case "thinking":
+      return `${KIND_LABEL[kind]}을 읽는 중`;
+    case "receiving":
+      return "ERD를 그리는 중";
+    case "validating":
+      return "꼼꼼히 확인하는 중";
+    case "retrying":
+      return "틀린 곳을 다시 고치는 중";
+  }
+}
+
+export function ProgressView({
+  kind,
   last,
   tracker,
   startedAt,
 }: {
+  kind: SourceKind;
   last: AcpProgress | null;
   tracker: ImportProgress;
   startedAt: number;
@@ -368,9 +404,12 @@ function ProgressView({
   const current = stepOf(tracker.stage);
   const percent = displayPercent(tracker, now);
   const seconds = Math.max(0, Math.round((now - startedAt) / 1000));
+  // 말풍선이 오른쪽 끝에서 잘리지 않게, 절반을 넘으면 까마귀 오른쪽 끝에 맞춘다
+  const bubbleAlign = percent > 50 ? "right-0" : "left-0";
+  const dots = ".".repeat((Math.floor(now / 500) % 3) + 1);
 
   return (
-    <div className="flex h-[336px] flex-col justify-center gap-5 rounded-lg border border-line bg-field px-6">
+    <div className="flex min-h-[336px] flex-col justify-center gap-4 rounded-lg border border-line bg-field px-6 py-4">
       <div className="flex flex-col gap-2">
         <div className="flex items-end gap-3">
           <span className="font-mono text-[32px] leading-none font-semibold text-ink tabular-nums">
@@ -381,22 +420,50 @@ function ProgressView({
             {formatElapsed(seconds)}
           </span>
         </div>
-        <div
-          role="progressbar"
-          aria-label="가져오기 진행률"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent}
-          className="h-2 overflow-hidden rounded-full bg-line"
-        >
+        <div>
+          {/* 진행 막대 위를 깡충거리며 따라가는 까마귀. 말풍선으로 지금 하는 일을 알려 준다 */}
+          <div className="relative" style={{ height: (CROW_ROWS - 1) * CROW_SCALE + BUBBLE_SPACE }}>
+            <div
+              className="absolute bottom-0 transition-[left] duration-500 ease-out"
+              style={{
+                left: `clamp(0px, calc(${percent}% - ${CROW_FOOT_CENTER * CROW_SCALE}px), calc(100% - ${CROW_COLS * CROW_SCALE}px))`,
+                marginBottom: -CROW_SCALE,
+              }}
+            >
+              <div
+                style={{ bottom: `calc(100% - ${CROW_HEADROOM * CROW_SCALE}px)` }}
+                className={`absolute ${bubbleAlign} rounded-md border border-line-strong bg-surface px-2 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink shadow-sm`}
+                aria-live="polite"
+              >
+                {crowSays(tracker.stage, kind)}
+                <span className="inline-block w-4 text-left" aria-hidden>
+                  {dots}
+                </span>
+              </div>
+              <PixelCrow
+                scale={CROW_SCALE}
+                shadow={false}
+                label={`${KIND_LABEL[kind]} 가져오는 중`}
+              />
+            </div>
+          </div>
           <div
-            className="h-full rounded-full bg-accent transition-[width] duration-500 ease-out"
-            style={{ width: `${percent}%` }}
-          />
+            role="progressbar"
+            aria-label="가져오기 진행률"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            className="h-2 overflow-hidden rounded-full bg-line"
+          >
+            <div
+              className="h-full rounded-full bg-accent transition-[width] duration-500 ease-out"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
         </div>
       </div>
 
-      <ol className="flex flex-col gap-2">
+      <ol className="flex flex-col gap-1.5">
         {STEPS.map((label, i) => {
           const done = i < current;
           const active = i === current;
