@@ -4,6 +4,7 @@ import {
   CircleAlert,
   Database,
   FileUp,
+  FolderOpen,
   LoaderCircle,
   ShieldAlert,
   Sparkles,
@@ -20,6 +21,7 @@ import {
   cancelImport,
   getAcpStatus,
   importWithAgent,
+  openDocument,
   pickImportFile,
   toAppError,
 } from "../lib/ipc";
@@ -72,6 +74,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
   const askConfirm = useDiagramStore((s) => s.askConfirm);
   const document = useDiagramStore((s) => s.document);
   const dirty = useDiagramStore((s) => s.dirty);
+  const baseName = useDiagramStore((s) => s.fileName);
   const hasTables = useDiagramStore((s) => s.screen === "editor" && s.document.tables.length > 0);
   /** 기존 다이어그램이 있을 때: 새 부분만 더할지(기본), 통째로 바꿀지 */
   const [mode, setMode] = useState<"merge" | "replace">("merge");
@@ -324,8 +327,26 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
 
           <AgentStatusLine status={status} />
 
+          {!hasTables && !running ? (
+            <BasePicker
+              onOpen={async () => {
+                try {
+                  const opened = await openDocument();
+                  if (opened) loadDocument(opened.document, opened.fileName, opened.handle);
+                } catch (e) {
+                  setPhase({ kind: "error", error: toAppError(e) });
+                }
+              }}
+            />
+          ) : null}
+
           {hasTables && !running ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="text-[12px] text-ink-2">
+                기준{" "}
+                <span className="font-medium text-ink">{baseName ?? "저장 안 된 다이어그램"}</span>
+                <span className="text-ink-3"> · 테이블 {document.tables.length}개</span>
+              </span>
               <ModePicker mode={mode} onChange={setMode} />
               {merging ? (
                 <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
@@ -447,6 +468,26 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
 
 function listNames(names: string[]): string {
   return `${names.slice(0, 20).join(", ")}${names.length > 20 ? " 외" : ""}`;
+}
+
+/** 열린 다이어그램이 없을 때: 기존 ERD 파일을 열어 그 위에 합칠 수 있게 한다 */
+function BasePicker({ onOpen }: { onOpen: () => void }) {
+  return (
+    <div className="flex items-center gap-2 rounded-lg border border-line bg-field px-3 py-2 text-[12px]">
+      <span className="text-ink-2">
+        열린 다이어그램이 없어 <span className="font-medium text-ink">전체를 새로 만듭니다.</span>{" "}
+        기존 ERD에 바뀐 부분만 반영하려면 먼저 여세요.
+      </span>
+      <button
+        type="button"
+        onClick={onOpen}
+        className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2 whitespace-nowrap text-ink hover:bg-hover"
+      >
+        <FolderOpen size={14} aria-hidden />
+        기존 ERD 열기…
+      </button>
+    </div>
+  );
 }
 
 /** 기존 다이어그램에 새 부분만 더할지, 통째로 바꿀지 */
