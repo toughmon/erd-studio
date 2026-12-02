@@ -155,6 +155,7 @@ function sideToTopBottom(
   t: Point,
   tDir: Dir,
   route: { x?: number },
+  tRect?: Rect,
 ): OrthogonalRoute {
   // ㄱ자로 바로 이어지는 경우
   if ((t.x - s.x) * sDir >= GAP && (s.y - t.y) * tDir >= GAP) {
@@ -163,8 +164,10 @@ function sideToTopBottom(
   // 아니면 옆으로 나갔다가 끝점 앞(위/아래)으로 돌아 들어온다
   const py = t.y + GAP * tDir;
   const [min, max] = sDir > 0 ? [s.x + GAP, Infinity] : [-Infinity, s.x - GAP];
-  const ahead = (t.x - s.x) * sDir >= GAP * 2;
-  const x = clamp(route.x ?? (ahead ? (s.x + t.x) / 2 : s.x + GAP * sDir), min, max);
+  // 세로 구간은 끝점 카드를 가로지르지 않게, 시작점과 그 카드 가까운 변 사이에 둔다
+  const near = tRect ? (sDir > 0 ? tRect.x : tRect.x + tRect.width) : t.x;
+  const ahead = (near - s.x) * sDir >= GAP * 2;
+  const x = clamp(route.x ?? (ahead ? (s.x + near) / 2 : s.x + GAP * sDir), min, max);
   return {
     points: [s, { x, y: s.y }, { x, y: py }, { x: t.x, y: py }, t],
     lane: { axis: "x", value: x, from: s.y, to: py, min, max },
@@ -185,6 +188,8 @@ export function orthogonalRoute(
   s: End,
   t: End,
   route?: { x?: number; y?: number },
+  /** 두 끝이 붙은 카드 (있으면 경로가 카드를 덜 가로지르게 잡는다) */
+  rects?: { s?: Rect | null; t?: Rect | null },
 ): OrthogonalRoute {
   const ns = normal(s.side);
   const nt = normal(t.side);
@@ -196,10 +201,10 @@ export function orthogonalRoute(
     // 위/아래끼리는 x·y를 바꿔서 같은 규칙으로 그린다
     result = flipRoute(sideToSide(flip(s.p), ns.y, flip(t.p), nt.y, { x: r.y, y: r.x }));
   } else if (ns.x !== 0) {
-    result = sideToTopBottom(s.p, ns.x, t.p, nt.y, r);
+    result = sideToTopBottom(s.p, ns.x, t.p, nt.y, r, rects?.t ?? undefined);
   } else {
     // 시작점이 위/아래면 끝점에서 거꾸로 그린 뒤 뒤집는다
-    const back = sideToTopBottom(t.p, nt.x, s.p, ns.y, r);
+    const back = sideToTopBottom(t.p, nt.x, s.p, ns.y, r, rects?.s ?? undefined);
     result = { points: [...back.points].reverse(), lane: back.lane };
   }
   // 길이가 없는 구간(일직선)은 옮길 수 없다
@@ -223,6 +228,29 @@ function toPath(points: Point[]): string {
   return dedupe(points)
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`)
     .join(" ");
+}
+
+/** 경로의 직선 구간들 (겹친 점은 뺀다) */
+export function segmentsOf(points: Point[]): { a: Point; b: Point }[] {
+  const pts = dedupe(points);
+  const out: { a: Point; b: Point }[] = [];
+  for (let i = 1; i < pts.length; i++) out.push({ a: pts[i - 1]!, b: pts[i]! });
+  return out;
+}
+
+/**
+ * 선 끝을 붙은 변을 따라 delta만큼 민 위치 (끝 구간을 옆으로 끌 때).
+ * 이동량은 8px 단위로 맞추고, 모서리에서는 조금 띄운다.
+ */
+export function slideAnchor(rect: Rect, end: End, delta: number): EdgeAnchor {
+  const horizontal = isHorizontalSide(end.side);
+  const len = horizontal ? rect.width : rect.height;
+  if (len <= 0) return { side: end.side, offset: 0.5 };
+  const along =
+    (horizontal ? end.p.x - rect.x : end.p.y - rect.y) + Math.round(delta / SNAP) * SNAP;
+  const lo = Math.min(CORNER, len / 2);
+  const hi = Math.max(len - CORNER, len / 2);
+  return { side: end.side, offset: clamp(along, lo, hi) / len };
 }
 
 /** 경로를 길이 기준으로 자식 쪽·부모 쪽 절반으로 나눈다 */

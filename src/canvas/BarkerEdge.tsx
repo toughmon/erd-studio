@@ -22,6 +22,8 @@ import {
   orthogonalRoute,
   type Point,
   type Rect,
+  segmentsOf,
+  slideAnchor,
   splitHalves,
 } from "./route";
 
@@ -52,8 +54,19 @@ const END_GRIP_OUT = 8;
 /** 끝점 손잡이를 잡을 수 있는 반지름 (보이는 원은 5) */
 const END_GRIP_HIT = 10;
 
-/** 끌고 있는 것: 꺾인 구간, 또는 시작점(from)·끝점(to) */
-type Drag = { kind: "lane"; value: number } | { kind: "from" | "to"; anchor: EdgeAnchor };
+/**
+ * 끌고 있는 것
+ * - lane: 꺾인 구간
+ * - from/to: 시작점·끝점 손잡이 (카드 테두리 어디로든)
+ * - slide: 끝 구간을 옆으로 끌기 (끝점이 붙은 변을 따라 함께 움직인다)
+ */
+type Drag =
+  | { kind: "lane"; value: number }
+  | { kind: "from" | "to"; anchor: EdgeAnchor }
+  | { kind: "slide"; from?: EdgeAnchor; to?: EdgeAnchor };
+
+/** 선 구간이 끌릴 때 하는 일: 시작 구간, 끝 구간, 한 줄짜리 선(양 끝), 꺾인 구간 */
+type SegmentRole = "from" | "to" | "both" | "lane";
 
 function rectOf(node: InternalNode | undefined): Rect | null {
   if (!node) return null;
@@ -82,11 +95,17 @@ export const BarkerEdge = memo(function BarkerEdge({
   /** 끌고 있는 동안의 모양 (놓을 때 문서에 저장한다) */
   const [drag, setDrag] = useState<Drag | null>(null);
   const dragRef = useRef<Drag | null>(null);
+  /** 잡은 순간의 상태. 끄는 동안 경로 모양이 바뀌어도 이 값으로 계산한다 */
   const dragStart = useRef<{
     client: Point;
     flow: Point;
     laneValue: number;
     moved: boolean;
+    role?: SegmentRole;
+    /** 잡은 구간이 세로면 좌우로, 가로면 위아래로 움직인다 */
+    vertical?: boolean;
+    s: End;
+    t: End;
   } | null>(null);
 
   const route = data?.route;
@@ -94,8 +113,14 @@ export const BarkerEdge = memo(function BarkerEdge({
   const endAt = (anchor: EdgeAnchor | undefined, rect: Rect | null, auto: End): End =>
     anchor && rect ? { p: anchorPoint(rect, anchor), side: anchor.side } : auto;
 
-  const fromAnchor = drag?.kind === "from" ? drag.anchor : route?.from;
-  const toAnchor = drag?.kind === "to" ? drag.anchor : route?.to;
+  const fromAnchor =
+    drag?.kind === "from"
+      ? drag.anchor
+      : drag?.kind === "slide" && drag.from
+        ? drag.from
+        : route?.from;
+  const toAnchor =
+    drag?.kind === "to" ? drag.anchor : drag?.kind === "slide" && drag.to ? drag.to : route?.to;
   const s = endAt(fromAnchor, sourceRect, {
     p: { x: sourceX, y: sourceY },
     side: sideOf(sourcePosition),
@@ -105,31 +130,40 @@ export const BarkerEdge = memo(function BarkerEdge({
     side: sideOf(targetPosition),
   });
   // 끝점을 옮기는 중에는 꺾인 구간 위치를 쓰지 않는다 (놓으면 자동으로 다시 잡는다)
-  const endDragging = drag !== null && drag.kind !== "lane";
-  const stored = orthogonalRoute(s, t, endDragging ? undefined : route);
+  const endDragging = drag?.kind === "from" || drag?.kind === "to";
+  const rects = { s: sourceRect, t: targetRect };
+  const stored = orthogonalRoute(s, t, endDragging ? undefined : route, rects);
   const shown =
     drag?.kind === "lane" && stored.lane
-      ? orthogonalRoute(s, t, { ...route, [stored.lane.axis]: drag.value })
+      ? orthogonalRoute(s, t, { ...route, [stored.lane.axis]: drag.value }, rects)
       : stored;
   const { childHalf, parentHalf } = splitHalves(shown.points);
   const lane = shown.lane;
+
+  // 격자 맞춤은 이동량에서 따로 하므로, 포인터 위치는 격자에 맞추지 않고 그대로 쓴다
+  // (React Flow 기본값은 16px 격자에 맞춰서 잡는 순간 튀거나 이동량이 커진다)
+  const toFlow = (e: PointerEvent<SVGElement>) =>
+    screenToFlowPosition({ x: e.clientX, y: e.clientY }, { snapToGrid: false });
 
   const updateDrag = (next: Drag | null) => {
     dragRef.current = next;
     setDrag(next);
   };
 
-  const begin = (e: PointerEvent<SVGElement>): boolean => {
-    if (e.button !== 0 || data === undefined) return false;
+  const begin = (e: PointerEvent<SVGElement>, role?: SegmentRole, vertical?: boolean) => {
+    if (e.button !== 0 || data === undefined) return;
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     dragStart.current = {
       client: { x: e.clientX, y: e.clientY },
-      flow: screenToFlowPosition({ x: e.clientX, y: e.clientY }),
+      flow: toFlow(e),
       laneValue: stored.lane?.value ?? 0,
       moved: false,
+      role,
+      vertical,
+      s,
+      t,
     };
-    return true;
   };
   /** 문턱을 넘게 움직였으면 캔버스 좌표를 돌려준다 */
   const moveTo = (e: PointerEvent<SVGElement>): Point | null => {
@@ -138,7 +172,7 @@ export const BarkerEdge = memo(function BarkerEdge({
     const dist = Math.hypot(e.clientX - start.client.x, e.clientY - start.client.y);
     if (!start.moved && dist < DRAG_THRESHOLD) return null;
     start.moved = true;
-    return screenToFlowPosition({ x: e.clientX, y: e.clientY });
+    return toFlow(e);
   };
   const finish = (e: PointerEvent<SVGElement>) => {
     const start = dragStart.current;
@@ -150,6 +184,12 @@ export const BarkerEdge = memo(function BarkerEdge({
     if (start?.moved && last && data) {
       if (last.kind === "lane") {
         if (stored.lane) setRoute(data.index, { [stored.lane.axis]: last.value });
+      } else if (last.kind === "slide") {
+        // 끝 구간을 민 경우는 꺾인 구간 위치를 그대로 둔다
+        setRoute(data.index, {
+          ...(last.from ? { from: last.from } : {}),
+          ...(last.to ? { to: last.to } : {}),
+        });
       } else {
         // 끝점을 옮기면 꺾인 구간은 새 모양에 맞춰 자동으로 다시 잡는다
         setRoute(data.index, { [last.kind]: last.anchor, x: null, y: null });
@@ -158,19 +198,34 @@ export const BarkerEdge = memo(function BarkerEdge({
     updateDrag(null);
   };
 
-  // 선 몸통: 꺾인 구간이 있으면 끌어서 옮기고, 더블클릭하면 경로 전체를 자동으로
-  const bodyHandlers = {
+  // 선 구간 끌기: 시작·끝 구간은 끝점과 함께 옆으로, 꺾인 구간은 그 자리에서 옮긴다.
+  // 더블클릭하면 경로 전체를 자동으로
+  const segmentHandlers = (role: SegmentRole | null, vertical: boolean) => ({
     onPointerDown: (e: PointerEvent<SVGElement>) => {
-      if (stored.lane) begin(e);
+      if (!role || (role === "lane" && !stored.lane)) return;
+      begin(e, role, vertical);
     },
     onPointerMove: (e: PointerEvent<SVGElement>) => {
       const p = moveTo(e);
-      const start = dragStart.current;
-      if (!p || !start || !stored.lane) return;
-      updateDrag({
-        kind: "lane",
-        value: laneValueAfterDrag(stored.lane, start.laneValue, start.flow, p),
-      });
+      const st = dragStart.current;
+      if (!p || !st?.role) return;
+      if (st.role === "lane") {
+        if (!stored.lane) return;
+        updateDrag({
+          kind: "lane",
+          value: laneValueAfterDrag(stored.lane, st.laneValue, st.flow, p),
+        });
+        return;
+      }
+      const delta = st.vertical ? p.x - st.flow.x : p.y - st.flow.y;
+      const next: Drag = { kind: "slide" };
+      if ((st.role === "from" || st.role === "both") && sourceRect) {
+        next.from = slideAnchor(sourceRect, st.s, delta);
+      }
+      if ((st.role === "to" || st.role === "both") && targetRect) {
+        next.to = slideAnchor(targetRect, st.t, delta);
+      }
+      updateDrag(next);
     },
     onPointerUp: finish,
     onPointerCancel: finish,
@@ -178,7 +233,27 @@ export const BarkerEdge = memo(function BarkerEdge({
       e.stopPropagation();
       if (data) setRoute(data.index, null);
     },
-  };
+  });
+
+  const segments = segmentsOf(shown.points).map((seg, i, all) => {
+    const vertical = seg.a.x === seg.b.x;
+    const onLane =
+      lane !== null &&
+      (lane.axis === "x"
+        ? vertical && seg.a.x === lane.value
+        : !vertical && seg.a.y === lane.value);
+    const role: SegmentRole | null =
+      all.length === 1
+        ? "both"
+        : i === 0
+          ? "from"
+          : i === all.length - 1
+            ? "to"
+            : onLane
+              ? "lane"
+              : null;
+    return { ...seg, vertical, role };
+  });
 
   // 선 끝: 카드 테두리 어디로든 옮기고, 더블클릭하면 그 끝만 자동으로
   const endHandlers = (kind: "from" | "to", rect: Rect | null) => ({
@@ -214,11 +289,7 @@ export const BarkerEdge = memo(function BarkerEdge({
       ? { x: lane.value - 3, y: laneMid - 9, width: 6, height: 18 }
       : { x: laneMid - 9, y: lane.value - 3, width: 18, height: 6 }
     : null;
-  const laneCursor = stored.lane
-    ? stored.lane.axis === "x"
-      ? "ew-resize"
-      : "ns-resize"
-    : undefined;
+  const laneCursor = lane ? (lane.axis === "x" ? "ew-resize" : "ns-resize") : undefined;
   const gripClass = (base: string) =>
     selected ? `${base} visible nopan nodrag` : `${base} nopan nodrag`;
   const endGrip = (end: End) => add(end.p, normal(end.side), END_GRIP_OUT);
@@ -254,23 +325,29 @@ export const BarkerEdge = memo(function BarkerEdge({
         />
       ) : null}
 
-      {/* 클릭·호버 판정용 넓은 투명 경로 (꺾인 구간이 있으면 끌어서 옮긴다) */}
-      <path
-        className="erd-edge-hit nopan nodrag"
-        d={`${childHalf} ${parentHalf}`}
-        fill="none"
-        stroke="transparent"
-        strokeWidth={14}
-        style={{ cursor: laneCursor }}
-        {...bodyHandlers}
-      />
+      {/* 클릭·호버 판정용 넓은 투명 경로. 구간마다 따로 두고, 끌 수 있는 방향의 커서를 보인다 */}
+      {segments.map((seg, i) => (
+        <path
+          key={i}
+          className="erd-edge-hit nopan nodrag"
+          d={`M ${seg.a.x} ${seg.a.y} L ${seg.b.x} ${seg.b.y}`}
+          fill="none"
+          stroke="transparent"
+          strokeWidth={14}
+          strokeLinecap="square"
+          style={{
+            cursor: seg.role ? (seg.vertical ? "ew-resize" : "ns-resize") : undefined,
+          }}
+          {...segmentHandlers(seg.role, seg.vertical)}
+        />
+      ))}
       {laneGrip ? (
         <rect
           className={gripClass("erd-lane-grip")}
           {...laneGrip}
           rx={3}
           style={{ cursor: laneCursor }}
-          {...bodyHandlers}
+          {...segmentHandlers("lane", lane?.axis === "x")}
         >
           <title>끌어서 꺾인 위치 옮기기 · 더블클릭하면 자동 경로</title>
         </rect>

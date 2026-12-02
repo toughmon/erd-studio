@@ -5,6 +5,8 @@ import {
   laneValueAfterDrag,
   nearestAnchor,
   orthogonalRoute,
+  segmentsOf,
+  slideAnchor,
   splitHalves,
 } from "./route";
 
@@ -133,5 +135,40 @@ describe("선 나누기와 끌기", () => {
     expect(laneValueAfterDrag(lane, lane.value, grab, { x: 120, y: 90 })).toBe(300);
     expect(laneValueAfterDrag(lane, lane.value, grab, { x: 163, y: 50 })).toBe(340);
     expect(laneValueAfterDrag(lane, lane.value, grab, { x: -500, y: 50 })).toBe(100 + GAP);
+  });
+});
+
+describe("끝 구간 밀기", () => {
+  it("끝점을 붙은 변을 따라 민다 (이동량 8px 단위, 모서리는 띄움)", () => {
+    const bottom = { p: { x: 150, y: 220 }, side: "bottom" as const };
+    expect(slideAnchor(card, bottom, 43)).toEqual({ side: "bottom", offset: 90 / 200 });
+    expect(slideAnchor(card, bottom, -500)).toEqual({ side: "bottom", offset: 8 / 200 });
+    const right = { p: { x: 300, y: 130 }, side: "right" as const };
+    expect(slideAnchor(card, right, 16)).toEqual({ side: "right", offset: 46 / 120 });
+  });
+
+  it("첫 구간은 시작점에서 붙은 변의 바깥 방향으로 나간다", () => {
+    const r = orthogonalRoute(
+      { p: { x: 100, y: 100 }, side: "bottom" },
+      { p: { x: 300, y: 300 }, side: "left" },
+    );
+    const [first] = segmentsOf(r.points);
+    expect(first!.a).toEqual({ x: 100, y: 100 });
+    expect(first!.b.x).toBe(100); // 세로 구간
+  });
+});
+
+describe("카드를 피하는 기본 경로", () => {
+  it("아래 변 → 옆 변으로 돌아갈 때 세로 구간이 시작 카드를 가로지르지 않는다", () => {
+    // 시작: 오른쪽 카드(420~680)의 아래 변, 끝: 왼쪽 카드의 오른쪽 변(x=300)
+    const startCard = { x: 420, y: 246, width: 260, height: 137 };
+    const r = orthogonalRoute(
+      { p: { x: 572, y: 383 }, side: "bottom" },
+      { p: { x: 300, y: 272 }, side: "right" },
+      undefined,
+      { s: startCard },
+    );
+    expect(r.lane?.axis).toBe("x");
+    expect(r.lane!.value).toBe((300 + 420) / 2);
   });
 });
