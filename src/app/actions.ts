@@ -82,9 +82,38 @@ export async function saveFile(saveAs = false): Promise<void> {
     if (!saved) return;
     // 저장한 문서를 기준으로 삼는다 (저장하는 동안 바뀐 내용이 있으면 "변경됨"이 유지된다)
     markSaved(saved.fileName, saved.handle, document);
+    useDiagramStore.getState().setAutoSave(null);
     showNotice({ tone: "info", title: `저장했습니다: ${saved.fileName}` });
   } catch (e) {
     showError(e);
+  } finally {
+    saving = false;
+  }
+}
+
+/** 자동 저장 간격 */
+export const AUTOSAVE_MS = 10_000;
+
+/**
+ * 자동 저장: 저장 위치가 정해진 문서에 바뀐 내용이 있으면 그 파일에 조용히 덮어쓴다.
+ * 토스트를 띄우지 않고 상태 표시줄에만 알리며, 입력 중인 칸의 포커스도 건드리지 않는다
+ * (아직 반영하지 않은 입력은 포커스를 잃을 때 반영되고, 다음 자동 저장에 들어간다).
+ * 한 번도 저장하지 않은 문서는 위치를 물어야 하므로 건너뛴다.
+ */
+export async function autoSave(): Promise<void> {
+  const state = useDiagramStore.getState();
+  if (saving || state.screen !== "editor" || !state.dirty || state.fileHandle === null) return;
+  const { document, fileHandle, documentVersion } = state;
+  saving = true;
+  try {
+    const saved = await saveDocument(document, fileHandle, false);
+    const now = useDiagramStore.getState();
+    // 저장하는 사이 다른 문서를 열었으면 결과를 새 문서에 붙이지 않는다
+    if (!saved || now.documentVersion !== documentVersion || now.fileHandle !== fileHandle) return;
+    now.markSaved(saved.fileName, saved.handle, document);
+    now.setAutoSave({ at: Date.now() });
+  } catch (e) {
+    useDiagramStore.getState().setAutoSave({ error: toAppError(e).message });
   } finally {
     saving = false;
   }

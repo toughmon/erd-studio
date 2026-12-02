@@ -12,6 +12,9 @@ fn main() {
             "acp_import",
             "acp_cancel",
             "set_unsaved",
+            "set_window_theme",
+            "set_window_fullscreen",
+            "is_window_fullscreen",
         ]),
     ))
     .expect("failed to run tauri-build");

@@ -5,6 +5,7 @@ import {
   FolderOpen,
   Import,
   LayoutGrid,
+  Maximize2,
   MousePointer2,
   Redo2,
   Save,
@@ -17,6 +18,7 @@ import {
 import type { ReactNode } from "react";
 import type { NameMode } from "../bindings/NameMode";
 import { AppLogo } from "../components/AppLogo";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { canvasAspect } from "../model/layout";
 import { nameModeOf, useDiagramStore } from "../model/store";
 import { commitPendingInput, modKey, openFile, openImport, saveFile, useAddTable } from "./actions";
@@ -36,6 +38,7 @@ export function TopBar() {
   const setNameMode = useDiagramStore((s) => s.setNameMode);
   const openExport = useDiagramStore((s) => s.openExport);
   const arrange = useDiagramStore((s) => s.arrange);
+  const setFullscreen = useDiagramStore((s) => s.setFullscreen);
   const hasTables = document.tables.length > 0;
   const addTable = useAddTable();
   const { fitView } = useReactFlow();
@@ -43,7 +46,7 @@ export function TopBar() {
 
   return (
     <header className="flex h-11 items-center gap-3 border-b border-line bg-surface px-3">
-      <div className="flex w-[236px] shrink-0 items-center gap-2">
+      <div className="flex w-[236px] shrink-0 items-center gap-2 max-[1200px]:w-auto">
         <AppLogo size={22} />
         <span className="text-[13px] font-semibold">ERD Studio</span>
       </div>
@@ -94,6 +97,7 @@ export function TopBar() {
       </div>
 
       <div className="ml-auto flex items-center gap-2">
+        <ThemeToggle />
         <NameModeToggle value={nameMode} onChange={setNameMode} />
         <SecondaryButton
           icon={<LayoutGrid size={14} />}
@@ -109,6 +113,12 @@ export function TopBar() {
           icon={<Scan size={14} />}
           label="화면 맞춤"
           onClick={() => fitView({ padding: 0.15, maxZoom: 1, duration: 200 })}
+        />
+        <SecondaryButton
+          icon={<Maximize2 size={14} />}
+          label="전체화면"
+          title={`캔버스만 크게 보기 (${modKey}⇧F · F11, 끝내기 Esc)`}
+          onClick={() => setFullscreen(true)}
         />
         <SecondaryButton
           icon={<Import size={14} />}
@@ -129,7 +139,7 @@ export function TopBar() {
             openExport();
           }}
           title="MySQL DDL로 내보내기"
-          className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-medium text-white disabled:opacity-50"
+          className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-medium whitespace-nowrap text-white disabled:opacity-50"
         >
           <Download size={14} />
           DDL 내보내기
@@ -159,14 +169,16 @@ function ToolButton({
       type="button"
       onClick={onClick}
       disabled={!!disabledReason}
-      title={disabledReason ?? title}
+      title={disabledReason ?? title ?? label}
+      aria-label={label}
       aria-pressed={active}
-      className={`flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] ${
+      className={`flex h-6 items-center gap-1.5 rounded-md px-2 text-[12px] whitespace-nowrap ${
         active ? "bg-raised font-medium text-ink shadow-sm" : "text-ink-2 hover:text-ink"
       } disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:text-ink-2`}
     >
       {icon}
-      {label}
+      {/* 좁은 창에서는 아이콘만 (이름은 툴팁) */}
+      <span className="max-[1200px]:hidden">{label}</span>
     </button>
   );
 }
@@ -213,12 +225,14 @@ function SecondaryButton({
     <button
       type="button"
       onClick={onClick}
-      title={title}
+      title={title ?? label}
+      aria-label={label}
       disabled={disabled}
-      className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-[12px] text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-[12px] whitespace-nowrap text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
     >
       {icon}
-      {label}
+      {/* 좁은 창에서는 아이콘만 (이름은 툴팁) */}
+      <span className="max-[1560px]:hidden">{label}</span>
     </button>
   );
 }
@@ -242,7 +256,7 @@ function NameModeToggle({
           type="button"
           onClick={() => onChange(mode)}
           aria-pressed={value === mode}
-          className={`h-6 rounded px-2.5 text-[12px] ${
+          className={`h-6 rounded px-2.5 text-[12px] whitespace-nowrap ${
             value === mode ? "bg-accent font-medium text-white" : "text-ink-2 hover:text-ink"
           }`}
         >

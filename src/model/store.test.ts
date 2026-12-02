@@ -93,6 +93,29 @@ describe("diagram store", () => {
     expect(state().document.relationships[0]!.route).toEqual({ x: 999 });
   });
 
+  it("전체화면 보기에 들어가면 화면을 맞추고 관계 도구를 끈다", () => {
+    state().loadDocument(sampleDoc, null);
+    state().setTool("relationship");
+    state().pickForRelationship("member");
+    const fit = state().fitRequest;
+    state().setFullscreen(true);
+    expect(state()).toMatchObject({ fullscreen: true, tool: "select", pendingParent: null });
+    expect(state().fitRequest).toBe(fit + 1);
+    state().setFullscreen(false);
+    expect(state().fullscreen).toBe(false);
+    expect(state().fitRequest).toBe(fit + 1);
+  });
+
+  it("엔터티 정보 레이어는 테이블 이름을 바꾸면 따라가고, 다른 문서를 열면 닫힌다", () => {
+    state().loadDocument(sampleDoc, null);
+    const anchor = { left: 0, top: 0, right: 10, bottom: 10 };
+    state().openEntityInfo({ table: "member", anchor });
+    state().renameTable("member", "users");
+    expect(state().entityInfo).toEqual({ table: "users", anchor });
+    state().loadDocument(sampleDoc, null);
+    expect(state().entityInfo).toBeNull();
+  });
+
   it("물리명을 바꾸면 관계와 좌표도 따라 바뀐다", () => {
     state().loadDocument(sampleDoc, null);
     state().select({ kind: "table", name: "orders" });

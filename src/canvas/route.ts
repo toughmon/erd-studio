@@ -224,7 +224,7 @@ function dedupe(points: Point[]): Point[] {
   return out;
 }
 
-function toPath(points: Point[]): string {
+export function toPath(points: Point[]): string {
   return dedupe(points)
     .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`)
     .join(" ");

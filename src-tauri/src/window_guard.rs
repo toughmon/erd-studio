@@ -5,7 +5,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{Manager, Runtime, Window, WindowEvent};
+use tauri::{Manager, Runtime, Theme, Window, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 #[derive(Default)]
@@ -29,6 +29,31 @@ impl UnsavedState {
 #[tauri::command]
 pub fn set_unsaved(state: tauri::State<'_, UnsavedState>, unsaved: bool) {
     state.set(unsaved);
+}
+
+/// 창 테마(제목 표시줄 등)를 화면 테마에 맞춘다. `None`이면 OS 설정을 따른다.
+/// 받은 값은 "light"·"dark"만 쓴다
+#[tauri::command]
+pub fn set_window_theme<R: Runtime>(window: Window<R>, theme: Option<String>) {
+    let theme = match theme.as_deref() {
+        Some("light") => Some(Theme::Light),
+        Some("dark") => Some(Theme::Dark),
+        _ => None,
+    };
+    let _ = window.set_theme(theme);
+}
+
+/// 전체화면 보기: 창을 OS 전체화면으로 바꾸거나 되돌린다
+#[tauri::command]
+pub fn set_window_fullscreen<R: Runtime>(window: Window<R>, fullscreen: bool) {
+    let _ = window.set_fullscreen(fullscreen);
+}
+
+/// 창이 지금 OS 전체화면인지. macOS에서 Esc·초록 버튼으로 OS가 직접 전체화면을 풀면
+/// 화면(WebView)은 키를 받지 못하므로, 창 크기가 바뀔 때 화면이 이것으로 확인한다
+#[tauri::command]
+pub fn is_window_fullscreen<R: Runtime>(window: Window<R>) -> bool {
+    window.is_fullscreen().unwrap_or(false)
 }
 
 /// `Builder::on_window_event`에 넘긴다

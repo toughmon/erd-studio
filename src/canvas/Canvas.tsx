@@ -229,27 +229,28 @@ export function Canvas() {
   );
 
   // 관계선에서 카드 위치와 상관없는 부분은 문서·선택이 바뀔 때만 계산한다 (끄는 동안 재사용)
-  const edgeBases = useMemo<EdgeBase[]>(
-    () =>
-      document.relationships.map((rel, index) => {
-        const optionality = resolveOptionality(document, rel);
-        return {
-          rel,
-          sourceColumn: columnId(document, rel.from.table, rel.from.columns[0]),
-          targetColumn: columnId(document, rel.to.table, rel.to.columns[0]),
-          selected: selection?.kind === "relationship" && selection.index === index,
-          data: {
-            index,
-            route: rel.route,
-            from: optionality.from,
-            to: optionality.to,
-            many: rel.cardinality === "many-to-one",
-            identifying: !!rel.identifying,
-          },
-        };
-      }),
-    [document, selection],
-  );
+  const edgeBases = useMemo<EdgeBase[]>(() => {
+    // 엔터티를 고르면 그 엔터티에 이어진 관계선을 모두 강조한다
+    const focus = selection?.kind === "table" ? selection.name : null;
+    return document.relationships.map((rel, index) => {
+      const optionality = resolveOptionality(document, rel);
+      return {
+        rel,
+        sourceColumn: columnId(document, rel.from.table, rel.from.columns[0]),
+        targetColumn: columnId(document, rel.to.table, rel.to.columns[0]),
+        selected: selection?.kind === "relationship" && selection.index === index,
+        data: {
+          index,
+          route: rel.route,
+          from: optionality.from,
+          to: optionality.to,
+          many: rel.cardinality === "many-to-one",
+          identifying: !!rel.identifying,
+          related: !!focus && (sameName(rel.from.table, focus) || sameName(rel.to.table, focus)),
+        },
+      };
+    });
+  }, [document, selection]);
   const [edgeState, setEdgeState] = useState(() => ({
     bases: edgeBases,
     nodes,
@@ -261,11 +262,17 @@ export function Canvas() {
     setEdgeState({ bases: edgeBases, nodes, edges });
   }
 
-  // 자동 정렬 뒤: React Flow가 새 위치를 반영한 다음 프레임에 화면을 맞춘다
+  // 자동 정렬·전체화면 뒤: React Flow가 새 위치·크기를 반영한 다음 프레임에 화면을 맞춘다.
+  // OS 전체화면은 창 크기가 애니메이션으로 바뀌므로 끝난 뒤 한 번 더 맞춘다
   useEffect(() => {
     if (fitRequest === 0) return;
-    const id = requestAnimationFrame(() => void fitView({ padding: 0.06, duration: 300 }));
-    return () => cancelAnimationFrame(id);
+    const fit = () => void fitView({ padding: 0.06, maxZoom: 1.25, duration: 300 });
+    const frame = requestAnimationFrame(fit);
+    const later = window.setTimeout(fit, 800);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(later);
+    };
   }, [fitRequest, fitView]);
 
   const isEmpty = document.tables.length === 0;

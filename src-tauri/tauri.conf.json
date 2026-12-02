@@ -54,6 +54,10 @@
         "installMode": "currentUser",
         "languages": ["Korean"]
       }
+    },
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "11.0"
     }
   }
 }

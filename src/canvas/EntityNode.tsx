@@ -5,13 +5,14 @@ import {
   Position as HandlePosition,
   useUpdateNodeInternals,
 } from "@xyflow/react";
-import { Table2 } from "lucide-react";
+import { Info, Table2 } from "lucide-react";
 import { memo, useEffect } from "react";
 import type { NameMode } from "../bindings/NameMode";
 import type { Table } from "../bindings/Table";
 import { Badge } from "../components/Badge";
 import { tintVar } from "../lib/tints";
 import { attributeMarker } from "../model/barker";
+import { useDiagramStore } from "../model/store";
 import { NODE_HEADER_HEIGHT, NODE_ROW_HEIGHT, NODE_WIDTH } from "../model/layout";
 
 export type EntityNodeData = {
@@ -28,6 +29,38 @@ export type EntityNodeData = {
 export type EntityNodeType = Node<EntityNodeData, "entity">;
 
 const MARKER_CLASS = { "#": "text-pk", "*": "text-ink-2", o: "text-ink-3" } as const;
+
+/** 헤더 오른쪽 ⓘ: 엔터티 정보 레이어를 열고 닫는다 (카드 선택·끌기와 따로 동작) */
+function InfoButton({ table, hasComment }: { table: string; hasComment: boolean }) {
+  const open = useDiagramStore((s) => s.entityInfo?.table === table);
+  return (
+    <button
+      type="button"
+      className={`erd-info-button nodrag nopan ml-auto flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-hover hover:text-accent ${
+        open ? "bg-accent-soft text-accent" : hasComment ? "text-ink-2" : "text-ink-3"
+      }`}
+      title="엔터티 정보 (코멘트·컬럼 한눈에 보기)"
+      aria-label="엔터티 정보"
+      aria-pressed={open}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => {
+        e.stopPropagation();
+        const state = useDiagramStore.getState();
+        if (open) {
+          state.closeEntityInfo();
+          return;
+        }
+        const r = e.currentTarget.getBoundingClientRect();
+        state.openEntityInfo({
+          table,
+          anchor: { left: r.left, top: r.top, right: r.right, bottom: r.bottom },
+        });
+      }}
+    >
+      <Info size={14} aria-hidden />
+    </button>
+  );
+}
 
 /** 엔티티 카드. 바커 표기: 컬럼 앞 # 식별자, * 필수, o 선택 */
 export const EntityNode = memo(function EntityNode({
@@ -90,6 +123,7 @@ export const EntityNode = memo(function EntityNode({
             ) : null}
           </>
         )}
+        <InfoButton table={table.name} hasComment={!!table.comment?.trim()} />
       </div>
 
       <div className="overflow-hidden rounded-b-[10px] py-0.5">

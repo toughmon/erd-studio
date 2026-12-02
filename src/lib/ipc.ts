@@ -109,6 +109,24 @@ export async function setUnsaved(unsaved: boolean): Promise<void> {
   await call<void>("set_unsaved", { unsaved });
 }
 
+/** 창 제목 표시줄 등 OS 창 테마를 맞춘다. null이면 OS 설정을 따른다 */
+export async function setWindowTheme(theme: "light" | "dark" | null): Promise<void> {
+  if (!isTauri()) return;
+  await call<void>("set_window_theme", { theme });
+}
+
+/** 창을 OS 전체화면으로 바꾸거나 되돌린다 */
+export async function setWindowFullscreen(fullscreen: boolean): Promise<void> {
+  if (!isTauri()) return;
+  await call<void>("set_window_fullscreen", { fullscreen });
+}
+
+/** 창이 지금 OS 전체화면인지. 데스크톱 앱이 아니면 null */
+export async function isWindowFullscreen(): Promise<boolean | null> {
+  if (!isTauri()) return null;
+  return call<boolean>("is_window_fullscreen");
+}
+
 /** 진행 중인 가져오기를 취소한다 */
 export async function cancelImport(): Promise<boolean> {
   if (!isTauri()) return false;

@@ -1,41 +1,44 @@
 @import "tailwindcss";
 
 /*
- * 디자인 토큰 — Stitch 시안 "Relational Precision Studio" 기준
- * 라이트·다크는 OS 설정을 따른다.
+ * 디자인 토큰 — Stitch 시안 "Relational Precision Studio" 기준.
+ * 테마는 <html data-theme="light|dark">로 정한다 (src/lib/theme.ts가 붙인다).
+ * 사용자가 "시스템"을 고르면 OS 설정을 읽어 둘 중 하나를 붙인다.
+ * 라이트는 눈부시지 않게 순백 대신 회청색 톤을 쓴다.
  */
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   /* 면 */
-  --canvas: #f8fafc;
-  --canvas-dot: #cbd5e1;
-  --surface: #ffffff;
-  --raised: #ffffff;
-  --field: #f1f5f9;
-  --hover: #f1f5f9;
-  --line: #e2e8f0;
-  --line-strong: #cbd5e1;
+  --canvas: #e3e7ed;
+  --canvas-dot: #c0c7d2;
+  --surface: #f0f2f5;
+  --raised: #f6f7f9;
+  --field: #e6e9ee;
+  --hover: #e1e5eb;
+  --line: #d0d6de;
+  --line-strong: #b6bfcb;
 
   /* 글자 */
-  --ink: #0f172a;
-  --ink-2: #64748b;
-  --ink-3: #94a3b8;
+  --ink: #1e2633;
+  --ink-2: #566074;
+  --ink-3: #848d9e;
 
   /* 강조·의미 색 */
   --accent: #4f46e5;
   --accent-hover: #4338ca;
-  --accent-soft: #eef2ff;
+  --accent-soft: #e0e2f6;
   --focus: #6366f1;
-  --pk: #f59e0b;
-  --fk: #3b82f6;
-  --uq: #8b5cf6;
-  --danger: #ef4444;
-  --success: #10b981;
+  --pk: #d97706;
+  --fk: #2563eb;
+  --uq: #7c3aed;
+  --danger: #dc2626;
+  --success: #059669;
 
   /* 관계선 */
-  --edge: #64748b;
-  --edge-active: #6366f1;
+  --edge: #5f6b7d;
+  --edge-active: #4f46e5;
+  --edge-related: #0d9488;
 
   /* 엔티티 헤더 색 (업무 영역) */
   --tint-slate: #64748b;
@@ -47,34 +50,40 @@
   --tint-rose: #e11d48;
   --tint-purple: #7c3aed;
 
-  --shadow-popover: 0 4px 12px rgba(15, 23, 42, 0.12);
-  --shadow-modal: 0 16px 32px rgba(15, 23, 42, 0.2);
+  --shadow-popover: 0 4px 12px rgba(30, 38, 51, 0.12);
+  --shadow-modal: 0 16px 32px rgba(30, 38, 51, 0.2);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --canvas: #0b0f17;
-    --canvas-dot: #1e293b;
-    --surface: #111827;
-    --raised: #1e293b;
-    --field: #0b0f17;
-    --hover: #1e293b;
-    --line: #334155;
-    --line-strong: #475569;
+:root[data-theme="dark"] {
+  color-scheme: dark;
 
-    --ink: #f8fafc;
-    --ink-2: #94a3b8;
-    --ink-3: #64748b;
+  --canvas: #0b0f17;
+  --canvas-dot: #1e293b;
+  --surface: #111827;
+  --raised: #1e293b;
+  --field: #0b0f17;
+  --hover: #1e293b;
+  --line: #334155;
+  --line-strong: #475569;
 
-    --accent-soft: #1e1b4b;
-    --focus: #818cf8;
+  --ink: #f8fafc;
+  --ink-2: #94a3b8;
+  --ink-3: #64748b;
 
-    --edge: #64748b;
-    --edge-active: #818cf8;
+  --accent-soft: #1e1b4b;
+  --focus: #818cf8;
+  --pk: #f59e0b;
+  --fk: #3b82f6;
+  --uq: #8b5cf6;
+  --danger: #ef4444;
+  --success: #10b981;
 
-    --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.35);
-    --shadow-modal: 0 16px 32px rgba(0, 0, 0, 0.5);
-  }
+  --edge: #64748b;
+  --edge-active: #818cf8;
+  --edge-related: #2dd4bf;
+
+  --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 16px 32px rgba(0, 0, 0, 0.5);
 }
 
 @theme inline {
@@ -222,8 +231,38 @@ textarea {
   opacity: 1;
 }
 
+/* 선택한 엔터티에 이어진 관계선: 선 선택(남색)과 구분되는 청록색 */
+.erd-edge.related .erd-stroke {
+  stroke: var(--edge-related);
+  stroke-width: 2;
+  stroke-opacity: 0.6;
+}
+
+/* 흐르는 방향 표시: 경로가 부모 → 자식 순서라 dashoffset을 줄이면 자식 쪽으로 흐른다 */
+.erd-flow {
+  stroke: var(--edge-related);
+  stroke-width: 3;
+  stroke-linecap: butt;
+  stroke-dasharray: 8 6;
+  pointer-events: none;
+  animation: erd-flow 0.9s linear infinite;
+}
+
+@keyframes erd-flow {
+  to {
+    stroke-dashoffset: -14;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .erd-flow {
+    animation: none;
+  }
+}
+
 .react-flow__edge:hover .erd-stroke,
 .react-flow__edge.selected .erd-stroke {
   stroke: var(--edge-active);
   stroke-width: 2;
+  stroke-opacity: 1;
 }

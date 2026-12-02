@@ -1,13 +1,16 @@
-import { ReactFlowProvider } from "@xyflow/react";
-import { useEffect } from "react";
+import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
+import { Minimize2, Scan } from "lucide-react";
+import { useEffect, useState } from "react";
 import { Canvas } from "../canvas/Canvas";
+import { EntityInfoLayer } from "../canvas/EntityInfoLayer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NoticeToast } from "../components/NoticeToast";
-import { setUnsaved } from "../lib/ipc";
+import { isWindowFullscreen, setUnsaved, setWindowFullscreen } from "../lib/ipc";
+import { useThemeSync } from "../lib/theme";
 import { useDiagramStore } from "../model/store";
 import { Inspector } from "../panels/Inspector";
 import { TablePanel } from "../panels/TablePanel";
-import { isEditableTarget, newFile, openFile, saveFile } from "./actions";
+import { AUTOSAVE_MS, autoSave, isEditableTarget, newFile, openFile, saveFile } from "./actions";
 import { ExportDialog } from "./ExportDialog";
 import { ImportDialog } from "./ImportDialog";
 import { StartScreen } from "./StartScreen";
@@ -20,6 +23,9 @@ export function App() {
   const exportOpen = useDiagramStore((s) => s.exportOpen);
   useGlobalShortcuts();
   useUnsavedSync();
+  useThemeSync();
+  useWindowFullscreenSync();
+  useAutoSave();
 
   return (
     <>
@@ -40,20 +46,106 @@ export function App() {
 
 /** 편집 화면: 툴바 / (테이블 목록 · 캔버스 · 속성 패널) / 상태 표시줄 */
 function Editor() {
+  const fullscreen = useDiagramStore((s) => s.fullscreen);
+  // 전체화면에서는 캔버스만 남긴다. 자리(순서)는 그대로 두어 캔버스가 다시 만들어지지 않게 한다
   return (
-    <div className="grid h-full grid-rows-[auto_minmax(0,1fr)_auto] bg-surface text-ink">
-      <TopBar />
-      <div className="grid min-h-0 grid-cols-[260px_minmax(0,1fr)_320px]">
-        <TablePanel />
+    <div
+      className={`relative grid h-full grid-cols-[minmax(0,1fr)] bg-surface text-ink ${
+        fullscreen ? "grid-rows-[minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)_auto]"
+      }`}
+    >
+      {fullscreen ? null : <TopBar />}
+      <div
+        className={`grid min-h-0 ${
+          fullscreen ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[260px_minmax(0,1fr)_320px]"
+        }`}
+      >
+        {fullscreen ? null : <TablePanel />}
         <Canvas />
-        <Inspector />
+        {fullscreen ? null : <Inspector />}
       </div>
-      <StatusBar />
+      {fullscreen ? <FullscreenBar /> : <StatusBar />}
+      <EntityInfoLayer />
     </div>
   );
 }
 
+/** 전체화면 위쪽 안내 막대. 잠시 뒤 흐려지고 마우스를 올리면 다시 보인다 */
+function FullscreenBar() {
+  const setFullscreen = useDiagramStore((s) => s.setFullscreen);
+  const { fitView } = useReactFlow();
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    const id = window.setTimeout(() => setIdle(true), 2500);
+    return () => window.clearTimeout(id);
+  }, []);
+  const button =
+    "flex h-7 items-center gap-1.5 rounded-md px-2 text-[12px] text-ink-2 hover:bg-hover hover:text-ink";
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex justify-center">
+      <div
+        className={`pointer-events-auto flex items-center gap-1 rounded-lg border border-line bg-surface p-1 shadow-popover transition-opacity duration-300 hover:opacity-100 ${
+          idle ? "opacity-30" : "opacity-100"
+        }`}
+      >
+        <span className="px-2 text-[12px] text-ink-3">전체화면 보기</span>
+        <button
+          type="button"
+          className={button}
+          onClick={() => void fitView({ padding: 0.06, maxZoom: 1.25, duration: 200 })}
+        >
+          <Scan size={14} aria-hidden />
+          화면 맞춤
+        </button>
+        <button type="button" className={button} onClick={() => setFullscreen(false)}>
+          <Minimize2 size={14} aria-hidden />
+          끝내기
+          <kbd className="font-mono text-[11px] text-ink-3">Esc</kbd>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 전체화면 보기 상태를 OS 창에도 맞춘다 */
+function useWindowFullscreenSync() {
+  const fullscreen = useDiagramStore((s) => s.fullscreen);
+  useEffect(() => {
+    setWindowFullscreen(fullscreen).catch(() => {});
+    if (!fullscreen) return;
+
+    // macOS는 OS 전체화면에서 Esc·초록 버튼을 직접 처리해 화면에 키가 오지 않는다.
+    // 창 크기가 바뀌면(전체화면이 풀리면 바뀐다) 실제 창 상태를 물어 화면도 되돌린다.
+    // 들어가는 애니메이션 동안의 크기 변화는 무시한다
+    const enteredAt = Date.now();
+    let timer: number | undefined;
+    const check = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(async () => {
+        if (Date.now() - enteredAt < 1200) return;
+        const native = await isWindowFullscreen().catch(() => null);
+        if (native === false && useDiagramStore.getState().fullscreen) {
+          useDiagramStore.getState().setFullscreen(false);
+        }
+      }, 250);
+    };
+    window.addEventListener("resize", check);
+    return () => {
+      window.removeEventListener("resize", check);
+      window.clearTimeout(timer);
+    };
+  }, [fullscreen]);
+}
+
 /** 저장 안 된 변경 여부를 Rust에 알린다. Rust는 창을 닫을 때 이 값으로 확인 창을 띄운다 */
+/** 10초마다 바뀐 내용을 저장 위치에 덮어쓴다 (조건은 autoSave가 본다) */
+function useAutoSave() {
+  useEffect(() => {
+    const id = window.setInterval(() => void autoSave(), AUTOSAVE_MS);
+    return () => window.clearInterval(id);
+  }, []);
+}
+
 function useUnsavedSync() {
   useEffect(() => {
     let last = false;
@@ -84,6 +176,12 @@ function useGlobalShortcuts() {
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
 
+      // 전체화면 보기: ⌘/Ctrl+Shift+F 또는 F11로 켜고 끈다
+      if (inEditor && (e.key === "F11" || (mod && e.shiftKey && key === "f"))) {
+        e.preventDefault();
+        state.setFullscreen(!state.fullscreen);
+        return;
+      }
       if (mod && !e.altKey) {
         if (key === "s" && inEditor) {
           e.preventDefault();
@@ -113,7 +211,8 @@ function useGlobalShortcuts() {
           state.deleteSelection();
         }
       } else if (e.key === "Escape") {
-        if (state.tool !== "select") state.setTool("select");
+        if (state.fullscreen) state.setFullscreen(false);
+        else if (state.tool !== "select") state.setTool("select");
         else state.select(null);
       }
     };

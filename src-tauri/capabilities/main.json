@@ -12,6 +12,9 @@
     "allow-acp-status",
     "allow-acp-import",
     "allow-acp-cancel",
-    "allow-set-unsaved"
+    "allow-set-unsaved",
+    "allow-set-window-theme",
+    "allow-set-window-fullscreen",
+    "allow-is-window-fullscreen"
   ]
 }

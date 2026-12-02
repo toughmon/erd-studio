@@ -25,6 +25,7 @@ import {
   segmentsOf,
   slideAnchor,
   splitHalves,
+  toPath,
 } from "./route";
 
 export type BarkerEdgeData = {
@@ -40,6 +41,8 @@ export type BarkerEdgeData = {
   identifying: boolean;
   /** 사용자가 옮긴 경로 */
   route?: EdgeRoute;
+  /** 선택한 엔터티에 연결된 선: 다른 색으로 칠하고 부모 → 자식 방향으로 흐르는 표시를 얹는다 */
+  related?: boolean;
 };
 
 export type BarkerEdgeType = Edge<BarkerEdgeData, "barker">;
@@ -297,7 +300,7 @@ export const BarkerEdge = memo(function BarkerEdge({
   const tGrip = endGrip(t);
 
   return (
-    <g className={drag === null ? "erd-edge" : "erd-edge dragging"}>
+    <g className={`erd-edge${drag === null ? "" : " dragging"}${data?.related ? " related" : ""}`}>
       <path
         className="erd-stroke"
         d={childHalf}
@@ -323,6 +326,11 @@ export const BarkerEdge = memo(function BarkerEdge({
           d={`M ${bar1.x} ${bar1.y} L ${bar2.x} ${bar2.y}`}
           fill="none"
         />
+      ) : null}
+
+      {/* 연관 방향 표시: 부모(참조받는 쪽)에서 자식(FK) 쪽으로 점선이 흐른다 */}
+      {data?.related ? (
+        <path className="erd-flow" d={toPath([...shown.points].reverse())} fill="none" />
       ) : null}
 
       {/* 클릭·호버 판정용 넓은 투명 경로. 구간마다 따로 두고, 끌 수 있는 방향의 커서를 보인다 */}

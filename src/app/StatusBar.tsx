@@ -1,4 +1,4 @@
-import { Database, Lock } from "lucide-react";
+import { Database, Lock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppInfo } from "../bindings/AppInfo";
 import { getAppInfo } from "../lib/ipc";
@@ -55,7 +55,11 @@ export function StatusBar() {
           </span>
         </>
       ) : null}
-      <span className="ml-auto flex items-center gap-1">
+      <span className="ml-auto">
+        <AutoSaveState />
+      </span>
+      <Divider />
+      <span className="flex items-center gap-1">
         <Database size={11} aria-hidden />
         MySQL
       </span>
@@ -71,4 +75,28 @@ export function StatusBar() {
 
 function Divider() {
   return <span className="h-3 w-px bg-line" aria-hidden />;
+}
+
+/** 자동 저장 상태: 저장 위치가 없으면 안내, 저장했으면 시각, 실패하면 이유 */
+function AutoSaveState() {
+  const status = useDiagramStore((s) => s.autoSave);
+  const hasFile = useDiagramStore((s) => s.fileHandle !== null);
+  if (!hasFile) {
+    return <span className="text-ink-3">자동 저장: 처음 한 번 저장하면 10초마다 저장합니다</span>;
+  }
+  if (status && "error" in status) {
+    return (
+      <span className="flex max-w-[480px] items-center gap-1 text-danger" title={status.error}>
+        <TriangleAlert size={11} aria-hidden />
+        <span className="truncate">자동 저장 실패: {status.error}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="text-ink-3">
+      {status
+        ? `자동 저장됨 ${new Date(status.at).toLocaleTimeString("ko-KR", { hour12: false })}`
+        : "자동 저장 켜짐 (10초마다)"}
+    </span>
+  );
 }

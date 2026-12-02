@@ -1,6 +1,7 @@
 import { Braces, Database, FilePlus, FolderOpen, Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppLogo } from "../components/AppLogo";
+import { ThemeToggle } from "../components/ThemeToggle";
 import { useDiagramStore } from "../model/store";
 import { modKey, openFile } from "./actions";
 
@@ -75,15 +76,14 @@ export function StartScreen() {
           <span>
             <Kbd>{modKey}O</Kbd> 파일 열기
           </span>
-          {loadSample ? (
-            <button
-              type="button"
-              onClick={loadSample}
-              className="ml-auto text-accent hover:underline"
-            >
-              예제 불러오기 (개발용)
-            </button>
-          ) : null}
+          <div className="ml-auto flex items-center gap-3">
+            {loadSample ? (
+              <button type="button" onClick={loadSample} className="text-accent hover:underline">
+                예제 불러오기 (개발용)
+              </button>
+            ) : null}
+            <ThemeToggle withLabel />
+          </div>
         </div>
       </div>
     </div>

@@ -36,7 +36,13 @@ export type Confirm = {
 };
 
 export type Tool = "select" | "relationship";
+export type EntityInfo = {
+  table: string;
+  anchor: { left: number; top: number; right: number; bottom: number };
+};
 export type TablePatch = edit.TablePatch;
+
+export type AutoSaveStatus = { at: number } | { error: string } | null;
 
 const HISTORY_LIMIT = 100;
 /** 같은 칸을 연달아 고치면(타이핑) 되돌리기 한 번으로 묶는 시간 */
@@ -58,6 +64,8 @@ type DiagramState = {
   documentVersion: number;
   /** 자동 정렬처럼 배치가 통째로 바뀌었을 때 1씩 늘어난다 (캔버스가 그려진 뒤 화면을 맞춘다) */
   fitRequest: number;
+  /** 전체화면 보기: 툴바·패널을 숨기고 캔버스만 보인다 */
+  fullscreen: boolean;
   selection: Selection;
   notice: Notice | null;
   confirm: Confirm | null;
@@ -65,6 +73,10 @@ type DiagramState = {
   importKind: SourceKind | null;
   /** DDL 내보내기 창이 열려 있는지 */
   exportOpen: boolean;
+  /** 엔터티 정보 레이어: 보여 줄 테이블과 연 버튼의 화면 위치 */
+  entityInfo: EntityInfo | null;
+  /** 마지막 자동 저장 결과 (상태 표시줄에 보인다. 토스트는 띄우지 않는다) */
+  autoSave: AutoSaveStatus;
 
   past: ErdDocument[];
   future: ErdDocument[];
@@ -83,6 +95,7 @@ type DiagramState = {
   loadDocument: (doc: ErdDocument, fileName: string | null, handle?: number | null) => void;
   /** 저장을 마쳤을 때. `saved`는 실제로 저장한 문서 (생략하면 지금 문서) */
   markSaved: (fileName: string, handle: number, saved?: ErdDocument) => void;
+  setAutoSave: (status: AutoSaveStatus) => void;
   select: (selection: Selection) => void;
   setNameMode: (mode: NameMode) => void;
 
@@ -121,6 +134,7 @@ type DiagramState = {
   pickForRelationship: (table: string) => void;
 
   setDraftPending: (pending: boolean) => void;
+  setFullscreen: (fullscreen: boolean) => void;
   showNotice: (notice: Notice) => void;
   dismissNotice: () => void;
   askConfirm: (confirm: Confirm) => void;
@@ -129,6 +143,8 @@ type DiagramState = {
   closeImport: () => void;
   openExport: () => void;
   closeExport: () => void;
+  openEntityInfo: (info: EntityInfo) => void;
+  closeEntityInfo: () => void;
 };
 
 export function nameModeOf(doc: ErdDocument): NameMode {
@@ -189,6 +205,8 @@ const freshDocumentState = {
   selection: null,
   tool: "select" as Tool,
   pendingParent: null,
+  entityInfo: null,
+  autoSave: null as AutoSaveStatus,
 };
 
 export const useDiagramStore = create<DiagramState>()((set, get) => {
@@ -221,6 +239,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     draftPending: false,
     documentVersion: 0,
     fitRequest: 0,
+    fullscreen: false,
     notice: null,
     confirm: null,
     importKind: null,
@@ -270,6 +289,8 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
           dirty: !sameContent(s.document, savedDocument),
         };
       }),
+
+    setAutoSave: (autoSave) => set({ autoSave }),
 
     select: (selection) => set({ selection }),
 
@@ -332,11 +353,13 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       if (r.doc === get().document) return null;
       const next = to.trim();
       const selection = get().selection;
+      const info = get().entityInfo;
       commit(r.doc, undefined, {
         selection:
           selection?.kind === "table" && selection.name === from
             ? { kind: "table", name: next }
             : selection,
+        entityInfo: info?.table === from ? { ...info, table: next } : info,
       });
       return null;
     },
@@ -499,6 +522,17 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       }
     },
 
+    setFullscreen: (fullscreen) => {
+      if (get().fullscreen === fullscreen) return;
+      // 들어갈 때는 다이어그램 전체가 보이게 맞춘다
+      set((s) => ({
+        fullscreen,
+        fitRequest: fullscreen ? s.fitRequest + 1 : s.fitRequest,
+        tool: fullscreen ? "select" : s.tool,
+        pendingParent: fullscreen ? null : s.pendingParent,
+      }));
+    },
+
     setDraftPending: (pending) => {
       if (get().draftPending !== pending) set({ draftPending: pending });
     },
@@ -510,5 +544,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     closeImport: () => set({ importKind: null }),
     openExport: () => set({ exportOpen: true, tool: "select", pendingParent: null }),
     closeExport: () => set({ exportOpen: false }),
+    openEntityInfo: (info) => set({ entityInfo: info }),
+    closeEntityInfo: () => set({ entityInfo: null }),
   };
 });
