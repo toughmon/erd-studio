@@ -146,17 +146,72 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
     }
 }
 
-fn find_table<'a>(doc: &'a ErdDocument, name: &str) -> Option<&'a Table> {
-    doc.tables
-        .iter()
-        .find(|t| t.name.eq_ignore_ascii_case(name))
+/// 이름 비교 기준. 중복 검사와 참조 검사가 같은 기준을 쓴다 (MySQL 컬럼명처럼 대소문자 무시)
+fn same_name(a: &str, b: &str) -> bool {
+    a == b || a.to_lowercase() == b.to_lowercase()
 }
 
-fn has_column(table: &Table, name: &str) -> bool {
+fn find_table<'a>(doc: &'a ErdDocument, name: &str) -> Option<&'a Table> {
+    doc.tables.iter().find(|t| same_name(&t.name, name))
+}
+
+fn find_column<'a>(table: &'a Table, name: &str) -> Option<&'a str> {
     table
         .columns
         .iter()
-        .any(|c| c.name.eq_ignore_ascii_case(name))
+        .find(|c| same_name(&c.name, name))
+        .map(|c| c.name.as_str())
+}
+
+fn has_column(table: &Table, name: &str) -> bool {
+    find_column(table, name).is_some()
+}
+
+/// 관계·인덱스·좌표가 가리키는 이름을 실제 정의된 이름으로 맞춘다.
+///
+/// 검증은 대소문자를 무시하고 참조를 찾지만 화면은 이름이 정확히 같아야 선을 잇는다.
+/// `validate`를 통과한 문서에만 쓴다 (중복 이름이 없어야 대상이 하나로 정해진다).
+pub fn canonicalize_names(doc: &mut ErdDocument) {
+    let tables: Vec<Table> = doc.tables.clone();
+    let canonical_end = |end: &mut crate::model::RelationshipEnd| {
+        let Some(table) = tables.iter().find(|t| same_name(&t.name, &end.table)) else {
+            return;
+        };
+        end.table.clone_from(&table.name);
+        for col in &mut end.columns {
+            if let Some(name) = find_column(table, col) {
+                *col = name.to_string();
+            }
+        }
+    };
+    for rel in &mut doc.relationships {
+        canonical_end(&mut rel.from);
+        canonical_end(&mut rel.to);
+    }
+
+    for table in &mut doc.tables {
+        let names: Vec<String> = table.columns.iter().map(|c| c.name.clone()).collect();
+        for index in &mut table.indexes {
+            for col in &mut index.columns {
+                if let Some(name) = names.iter().find(|n| same_name(n, col)) {
+                    col.clone_from(name);
+                }
+            }
+        }
+    }
+
+    // 좌표 키: 정확히 같은 키가 이미 있으면 그것을 남긴다
+    let keys: Vec<String> = doc.layout.keys().cloned().collect();
+    for key in keys {
+        let Some(table) = tables.iter().find(|t| same_name(&t.name, &key)) else {
+            continue;
+        };
+        if table.name != key
+            && let Some(position) = doc.layout.remove(&key)
+        {
+            doc.layout.entry(table.name.clone()).or_insert(position);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -211,6 +266,25 @@ mod tests {
                 "$.relationships[1].to.columns"
             ]
         );
+    }
+
+    #[test]
+    fn canonicalizes_references_to_defined_names() {
+        let mut doc = sample();
+        let parent = doc.relationships[0].to.table.clone();
+        let parent_col = doc.relationships[0].to.columns[0].clone();
+        doc.relationships[0].to.table = parent.to_uppercase();
+        doc.relationships[0].to.columns[0] = parent_col.to_uppercase();
+        let position = crate::model::Position { x: 10.0, y: 20.0 };
+        doc.layout.remove(&parent);
+        doc.layout.insert(parent.to_uppercase(), position);
+        assert_eq!(validate(&doc), vec![]);
+
+        canonicalize_names(&mut doc);
+        assert_eq!(doc.relationships[0].to.table, parent);
+        assert_eq!(doc.relationships[0].to.columns[0], parent_col);
+        assert_eq!(doc.layout.get(&parent), Some(&position));
+        assert!(!doc.layout.contains_key(&parent.to_uppercase()));
     }
 
     #[test]

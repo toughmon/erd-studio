@@ -9,7 +9,7 @@ import {
   Table2,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { Column } from "../bindings/Column";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { ReferentialAction } from "../bindings/ReferentialAction";
@@ -148,8 +148,12 @@ function CommitInput({
   ariaLabel?: string;
 }) {
   const showNotice = useDiagramStore((s) => s.showNotice);
+  const setDraftPending = useDiagramStore((s) => s.setDraftPending);
   const [draft, setDraft] = useState(value);
+  // 반영 전 값이 있으면 창을 닫을 때 확인을 받도록 알린다
+  useEffect(() => () => setDraftPending(false), [setDraftPending]);
   const commit = () => {
+    setDraftPending(false);
     if (draft === value) return;
     const error = onCommit(draft);
     if (error) {
@@ -161,11 +165,19 @@ function CommitInput({
     <input
       className={className}
       value={draft}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => {
+        setDraft(e.target.value);
+        setDraftPending(e.target.value !== value);
+      }}
       onBlur={commit}
       onKeyDown={(e) => {
+        // 한글 조합 중 Enter는 글자를 확정하는 키다
+        if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter") e.currentTarget.blur();
-        if (e.key === "Escape") setDraft(value);
+        if (e.key === "Escape") {
+          setDraft(value);
+          setDraftPending(false);
+        }
       }}
       spellCheck={false}
       autoFocus={autoFocus}

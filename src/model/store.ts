@@ -49,6 +49,8 @@ type DiagramState = {
   fileHandle: number | null;
   /** 마지막 저장 이후 바뀌었는지 */
   dirty: boolean;
+  /** 입력 칸에 아직 반영하지 않은(포커스를 잃기 전) 값이 있는지 */
+  draftPending: boolean;
   /** 문서를 새로 열 때마다 1씩 늘어난다 (캔버스 화면 맞춤에 쓴다) */
   documentVersion: number;
   selection: Selection;
@@ -56,6 +58,8 @@ type DiagramState = {
   confirm: Confirm | null;
   /** 열려 있는 가져오기 창 (SQL·JSON → Claude Code 변환) */
   importKind: SourceKind | null;
+  /** DDL 내보내기 창이 열려 있는지 */
+  exportOpen: boolean;
 
   past: ErdDocument[];
   future: ErdDocument[];
@@ -105,12 +109,15 @@ type DiagramState = {
   /** 관계 도구에서 테이블을 클릭했을 때: 첫 클릭은 부모, 두 번째 클릭은 자식 */
   pickForRelationship: (table: string) => void;
 
+  setDraftPending: (pending: boolean) => void;
   showNotice: (notice: Notice) => void;
   dismissNotice: () => void;
   askConfirm: (confirm: Confirm) => void;
   closeConfirm: () => void;
   openImport: (kind: SourceKind) => void;
   closeImport: () => void;
+  openExport: () => void;
+  closeExport: () => void;
 };
 
 export function nameModeOf(doc: ErdDocument): NameMode {
@@ -160,10 +167,12 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     fileName: null,
     fileHandle: null,
     dirty: false,
+    draftPending: false,
     documentVersion: 0,
     notice: null,
     confirm: null,
     importKind: null,
+    exportOpen: false,
     relationKind: { identifying: false, cardinality: "many-to-one" },
     ...freshDocumentState,
 
@@ -353,11 +362,16 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       }
     },
 
+    setDraftPending: (pending) => {
+      if (get().draftPending !== pending) set({ draftPending: pending });
+    },
     showNotice: (notice) => set({ notice }),
     dismissNotice: () => set({ notice: null }),
     askConfirm: (confirm) => set({ confirm }),
     closeConfirm: () => set({ confirm: null }),
     openImport: (kind) => set({ importKind: kind }),
     closeImport: () => set({ importKind: null }),
+    openExport: () => set({ exportOpen: true, tool: "select", pendingParent: null }),
+    closeExport: () => set({ exportOpen: false }),
   };
 });

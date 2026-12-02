@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::AppError;
 use crate::model::ErdDocument;
@@ -61,21 +62,54 @@ pub fn with_document_extension(path: PathBuf) -> PathBuf {
     path.with_file_name(format!("{name}{suffix}"))
 }
 
-/// 임시 파일에 쓴 뒤 바꿔치기한다. 쓰는 도중 실패해도 기존 파일은 그대로 남는다
+/// 저장을 한 번에 하나씩만 한다 (같은 파일에 동시에 쓰면 내용이 섞일 수 있다)
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+/// 임시 파일 이름이 겹치지 않게 붙이는 번호
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// 문서를 JSON으로 저장한다
 pub fn write_document(path: &Path, document: &ErdDocument) -> Result<(), AppError> {
     let mut json =
         serde_json::to_vec_pretty(document).map_err(|e| AppError::Io(std::io::Error::other(e)))?;
     json.push(b'\n');
+    write_atomic(path, &json)
+}
 
+/// 확장자가 `.sql`이 아니면 붙인다 ("shop" → "shop.sql")
+pub fn with_sql_extension(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("sql"))
+    {
+        return path;
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.sql"))
+}
+
+/// 임시 파일에 쓴 뒤 바꿔치기한다. 쓰는 도중 실패해도 기존 파일은 그대로 남는다
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), AppError> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "document.erd.json".to_string());
-    let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    let temp = dir.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     let result = (|| {
-        let mut file = std::fs::File::create(&temp)?;
-        file.write_all(&json)?;
+        // create_new: 이미 있는 파일(남이 미리 만든 링크 포함)에는 쓰지 않는다
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         std::fs::rename(&temp, path)
     })();
@@ -103,6 +137,11 @@ mod tests {
         assert_eq!(p("/a/shop.erd"), PathBuf::from("/a/shop.erd.json"));
         assert_eq!(p("/a/shop.JSON"), PathBuf::from("/a/shop.JSON"));
         assert_eq!(p("/a/shop.sql"), PathBuf::from("/a/shop.sql.erd.json"));
+
+        let q = |s: &str| with_sql_extension(PathBuf::from(s));
+        assert_eq!(q("/a/shop"), PathBuf::from("/a/shop.sql"));
+        assert_eq!(q("/a/shop.SQL"), PathBuf::from("/a/shop.SQL"));
+        assert_eq!(q("/a/shop.txt"), PathBuf::from("/a/shop.txt.sql"));
     }
 
     #[test]
@@ -136,6 +175,32 @@ mod tests {
             .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn concurrent_saves_to_one_file_never_corrupt_it() {
+        let dir = std::env::temp_dir().join(format!("erd-studio-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sample = load_document(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/json/sample-shop.erd.json"),
+        )
+        .unwrap()
+        .document;
+        let path = dir.join("race.erd.json");
+
+        std::thread::scope(|scope| {
+            for i in 0..8 {
+                let mut doc = sample.clone();
+                doc.name = Some(format!("v{i}"));
+                let path = &path;
+                scope.spawn(move || write_document(path, &doc).unwrap());
+            }
+        });
+        let saved = load_document(&path).unwrap().document;
+        assert!(saved.name.is_some_and(|n| n.starts_with('v')));
+        let entries = std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(entries, 1, "only the saved file remains");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

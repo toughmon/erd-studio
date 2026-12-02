@@ -17,7 +17,7 @@ import type { ReactNode } from "react";
 import type { NameMode } from "../bindings/NameMode";
 import { AppLogo } from "../components/AppLogo";
 import { nameModeOf, useDiagramStore } from "../model/store";
-import { modKey, openFile, openImport, saveFile, useAddTable } from "./actions";
+import { commitPendingInput, modKey, openFile, openImport, saveFile, useAddTable } from "./actions";
 
 const SOON = "다음 단계에서 지원합니다";
 
@@ -32,6 +32,7 @@ export function TopBar() {
   const undo = useDiagramStore((s) => s.undo);
   const redo = useDiagramStore((s) => s.redo);
   const setNameMode = useDiagramStore((s) => s.setNameMode);
+  const openExport = useDiagramStore((s) => s.openExport);
   const addTable = useAddTable();
   const { fitView } = useReactFlow();
   const nameMode = nameModeOf(document);
@@ -109,8 +110,11 @@ export function TopBar() {
         />
         <button
           type="button"
-          disabled
-          title={SOON}
+          onClick={() => {
+            commitPendingInput();
+            openExport();
+          }}
+          title="MySQL DDL로 내보내기"
           className="flex h-7 items-center gap-1.5 rounded-md bg-accent px-2.5 text-[12px] font-medium text-white disabled:opacity-50"
         >
           <Download size={14} />

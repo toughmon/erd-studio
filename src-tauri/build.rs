@@ -6,10 +6,12 @@ fn main() {
             "app_info",
             "open_document",
             "save_document",
+            "export_sql",
             "pick_import_file",
             "acp_status",
             "acp_import",
             "acp_cancel",
+            "set_unsaved",
         ]),
     ))
     .expect("failed to run tauri-build");

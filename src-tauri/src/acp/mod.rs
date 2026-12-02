@@ -7,6 +7,9 @@
 //! - 화면은 에이전트와 직접 통신하지 않는다. 실행 명령은 Rust에 고정돼 있다.
 //! - 에이전트에게 파일·터미널 기능을 주지 않고(clientCapabilities 전부 false),
 //!   도구 사용 권한 요청은 모두 거절한다. 작업 폴더는 매번 새로 만든 빈 임시 폴더다.
+//! - 변환에는 도구가 필요 없다. 에이전트가 도구를 쓰려 하면(권한 요청 없이 실행되는
+//!   읽기 도구 포함) 그 즉시 턴을 취소하고 가져오기를 실패로 끝낸다.
+//!   입력에 숨긴 지시문(프롬프트 주입)으로 로컬 파일이 결과에 섞이는 것을 막으려는 것이다.
 //! - 에이전트 결과는 다른 외부 문서와 똑같이 `validate`를 통과해야 쓴다.
 //! - 입력 내용은 Claude Code를 거쳐 Anthropic 서버로 전송된다. 화면에서 이 사실을 알린다.
 
@@ -26,7 +29,7 @@ use ts_rs::TS;
 
 use crate::error::AppError;
 use crate::model::ErdDocument;
-use crate::validate::{ValidationIssue, validate};
+use crate::validate::{ValidationIssue, canonicalize_names, validate};
 use launcher::Launcher;
 use rpc::{AgentProcess, Inbound, Reply, RpcError};
 
@@ -308,6 +311,15 @@ fn run_turn(
     let mut overflow = false;
     let mut thinking_sent = false;
     let mut last_emit: Option<Instant> = None;
+    // 에이전트가 쓰려던 도구 이름. 있으면 턴을 취소한다
+    let mut tool_used: Option<String> = None;
+    let stop_for_tool = |title: Option<&str>, tool_used: &mut Option<String>| {
+        if tool_used.is_none() {
+            let title = title.unwrap_or("이름 없는 도구");
+            *tool_used = Some(title.chars().take(120).collect());
+            cancel.cancel();
+        }
+    };
 
     let mut handler = |inbound: Inbound<'_>| -> Option<Reply> {
         match inbound {
@@ -339,9 +351,10 @@ fn run_turn(
                             });
                         }
                     }
-                    Some("agent_thought_chunk" | "tool_call" | "tool_call_update" | "plan")
-                        if !thinking_sent =>
-                    {
+                    Some("tool_call") => {
+                        stop_for_tool(update.get("title").and_then(Value::as_str), &mut tool_used);
+                    }
+                    Some("agent_thought_chunk" | "plan") if !thinking_sent => {
                         thinking_sent = true;
                         progress(AcpProgress::Thinking);
                     }
@@ -352,7 +365,13 @@ fn run_turn(
             Inbound::Request {
                 method: "session/request_permission",
                 params,
-            } => Some(Ok(permission_reply(params, cancel.is_cancelled()))),
+            } => {
+                stop_for_tool(
+                    params.pointer("/toolCall/title").and_then(Value::as_str),
+                    &mut tool_used,
+                );
+                Some(Ok(permission_reply(params, cancel.is_cancelled())))
+            }
             // fs/*, terminal/* 등은 기능을 알리지 않았으므로 "지원하지 않음"으로 답한다
             _ => None,
         }
@@ -366,6 +385,12 @@ fn run_turn(
         Some(("session/cancel", json!({ "sessionId": session_id }))),
         &mut handler,
     );
+    if let Some(tool) = tool_used {
+        return Err(AppError::Agent(format!(
+            "에이전트가 도구를 쓰려고 해서 가져오기를 중단했습니다 ({tool}). \
+             입력 내용에 에이전트에게 보내는 지시문이 섞여 있지 않은지 확인하세요"
+        )));
+    }
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
@@ -462,6 +487,7 @@ fn check_reply(reply: &str) -> Result<ErdDocument, Problem> {
     }
     let issues = validate(&document);
     if issues.is_empty() {
+        canonicalize_names(&mut document);
         Ok(document)
     } else {
         Err(Problem::Invalid(issues))
@@ -613,7 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn converts_through_the_agent_and_rejects_tool_permissions() {
+    fn converts_through_the_agent_without_file_access() {
         let Some((result, events)) = run("ok") else {
             return;
         };
@@ -638,6 +664,19 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn stops_as_soon_as_the_agent_tries_a_tool() {
+        let Some((result, _)) = run("tool") else {
+            return;
+        };
+        match result {
+            Err(AppError::Agent(message)) => {
+                assert!(message.contains("Read ~/.ssh/id_rsa"), "{message}");
+            }
+            other => panic!("tool use must abort the import: {other:?}"),
+        }
     }
 
     #[test]

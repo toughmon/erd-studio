@@ -96,6 +96,17 @@ async function handlePrompt(id, params) {
       sessionUpdate: "agent_thought_chunk",
       content: { type: "text", text: "thinking" },
     });
+    // 기능을 알리지 않은 파일 읽기는 거절돼야 한다
+    const read = await ask("fs/read_text_file", { sessionId, path: "/etc/hosts" });
+    if (!read.error) {
+      await streamReply(sessionId, "FS_READ_ALLOWED");
+      return send({ id, result: { stopReason: "end_turn" } });
+    }
+  }
+
+  if (mode === "tool") {
+    // 권한 요청 없이 도구를 쓰기 시작하는 에이전트. 클라이언트는 즉시 취소해야 한다
+    pendingPrompt = id;
     update(sessionId, {
       sessionUpdate: "tool_call",
       toolCallId: "t1",
@@ -112,15 +123,14 @@ async function handlePrompt(id, params) {
         { optionId: "reject", name: "Reject", kind: "reject_once" },
       ],
     });
-    if (permission.result?.outcome?.optionId !== "reject") {
-      await streamReply(sessionId, "PERMISSION_GRANTED " + JSON.stringify(permission));
-      return send({ id, result: { stopReason: "end_turn" } });
+    if (pendingPrompt === null) return; // 이미 취소됐다
+    if (permission.result?.outcome?.optionId === "allow") {
+      await streamReply(sessionId, "PERMISSION_GRANTED");
     }
-    const read = await ask("fs/read_text_file", { sessionId, path: "/etc/hosts" });
-    if (!read.error) {
-      await streamReply(sessionId, "FS_READ_ALLOWED");
-      return send({ id, result: { stopReason: "end_turn" } });
-    }
+    // 취소되지 않으면 도구 결과를 답에 섞어 정상 종료한다 (클라이언트가 막아야 한다)
+    await streamReply(sessionId, "```json\n" + JSON.stringify(VALID) + "\n```");
+    pendingPrompt = null;
+    return send({ id, result: { stopReason: "end_turn" } });
   }
 
   const doc = mode === "repair" && promptCount === 1 ? DUPLICATE : VALID;

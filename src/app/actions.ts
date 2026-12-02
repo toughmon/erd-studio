@@ -18,8 +18,20 @@ function showError(e: unknown) {
   });
 }
 
+/**
+ * 입력 칸은 포커스를 잃을 때 값을 반영하므로, 저장·새 문서 전에 포커스를 빼서 반영시킨다.
+ * 포커스가 있던 칸을 돌려준다 (저장 뒤 다시 포커스를 주려고)
+ */
+export function commitPendingInput(): HTMLElement | null {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !isEditableTarget(active)) return null;
+  active.blur();
+  return active;
+}
+
 /** 저장하지 않은 변경이 있으면 버려도 되는지 묻고 나서 실행한다 */
 export function guardUnsaved(action: () => void, what: string): void {
+  commitPendingInput();
   const { dirty, screen, askConfirm } = useDiagramStore.getState();
   if (!dirty || screen !== "editor") {
     action();
@@ -55,9 +67,16 @@ export function openImport(kind: SourceKind): void {
   guardUnsaved(() => useDiagramStore.getState().openImport(kind), "가져온 결과로 바꾸면");
 }
 
+/** 저장이 진행 중인지 (⌘S를 연달아 눌러도 저장 대화상자·쓰기가 겹치지 않게) */
+let saving = false;
+
 /** 저장. 저장한 적이 없거나 saveAs면 위치를 묻는다 */
 export async function saveFile(saveAs = false): Promise<void> {
+  if (saving) return;
+  const editing = commitPendingInput();
   const { document, fileHandle, markSaved, showNotice } = useDiagramStore.getState();
+  if (editing?.isConnected) editing.focus();
+  saving = true;
   try {
     const saved = await saveDocument(document, fileHandle, saveAs);
     if (!saved) return;
@@ -68,6 +87,8 @@ export async function saveFile(saveAs = false): Promise<void> {
     showNotice({ tone: "info", title: `저장했습니다: ${saved.fileName}` });
   } catch (e) {
     showError(e);
+  } finally {
+    saving = false;
   }
 }
 

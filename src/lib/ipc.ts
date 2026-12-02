@@ -72,6 +72,11 @@ export function saveDocument(
   return call<SavedDocument | null>("save_document", { document, handle, saveAs });
 }
 
+/** DDL 스크립트를 OS 대화상자로 고른 위치에 .sql로 저장한다. 저장한 파일 이름, 취소하면 null */
+export function exportSql(text: string, fileName: string): Promise<string | null> {
+  return call<string | null>("export_sql", { text, fileName });
+}
+
 /** 가져올 SQL·JSON 파일을 OS 대화상자로 고른다. 취소하면 null */
 export function pickImportFile(kind: SourceKind): Promise<PickedSource | null> {
   return call<PickedSource | null>("pick_import_file", { kind });
@@ -94,6 +99,12 @@ export function importWithAgent(
   const channel = new Channel<AcpProgress>();
   channel.onmessage = onProgress;
   return call<ErdDocument>("acp_import", { request, onProgress: channel });
+}
+
+/** 저장 안 된 변경이 있는지 Rust에 알린다. 있으면 창을 닫을 때 확인을 받는다 */
+export async function setUnsaved(unsaved: boolean): Promise<void> {
+  if (!isTauri()) return;
+  await call<void>("set_unsaved", { unsaved });
 }
 
 /** 진행 중인 가져오기를 취소한다 */

@@ -7,9 +7,11 @@
     "allow-app-info",
     "allow-open-document",
     "allow-save-document",
+    "allow-export-sql",
     "allow-pick-import-file",
     "allow-acp-status",
     "allow-acp-import",
-    "allow-acp-cancel"
+    "allow-acp-cancel",
+    "allow-set-unsaved"
   ]
 }

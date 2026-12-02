@@ -5,22 +5,34 @@ pub mod error;
 pub mod files;
 pub mod model;
 pub mod validate;
+pub mod window_guard;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(acp::AcpState::default())
         .manage(documents::DocumentFiles::default())
+        .manage(window_guard::UnsavedState::default())
+        .on_window_event(window_guard::on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::open_document,
             commands::save_document,
+            commands::export_sql,
             commands::pick_import_file,
             commands::acp_status,
             commands::acp_import,
-            commands::acp_cancel
-        ])
+            commands::acp_cancel,
+            window_guard::set_unsaved
+        ]);
+
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(window_guard::macos_menu::build)
+        .on_menu_event(window_guard::macos_menu::on_menu_event);
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

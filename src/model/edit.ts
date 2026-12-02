@@ -86,7 +86,7 @@ export function renameTable(doc: ErdDocument, from: string, to: string): EditRes
     return fail(`이미 있는 테이블 이름입니다: ${next}`);
   }
   const renameEnd = <T extends { table: string }>(end: T): T =>
-    end.table === from ? { ...end, table: next } : end;
+    sameName(end.table, from) ? { ...end, table: next } : end;
   const layout = { ...doc.layout };
   if (layout[from]) {
     layout[next] = layout[from];
@@ -111,7 +111,9 @@ export function deleteTable(doc: ErdDocument, name: string): ErdDocument {
   return {
     ...doc,
     tables: doc.tables.filter((t) => t.name !== name),
-    relationships: doc.relationships.filter((r) => r.from.table !== name && r.to.table !== name),
+    relationships: doc.relationships.filter(
+      (r) => !sameName(r.from.table, name) && !sameName(r.to.table, name),
+    ),
     layout,
   };
 }
@@ -173,7 +175,7 @@ export function updateColumn(
 
   const oldName = column.name;
   if (next.name !== oldName) {
-    const rename = (cols: string[]) => cols.map((c) => (c === oldName ? next.name : c));
+    const rename = (cols: string[]) => cols.map((c) => (sameName(c, oldName) ? next.name : c));
     result = {
       ...result,
       tables: result.tables.map((t) =>
@@ -183,8 +185,10 @@ export function updateColumn(
       ),
       relationships: result.relationships.map((r) => ({
         ...r,
-        from: r.from.table === tableName ? { ...r.from, columns: rename(r.from.columns) } : r.from,
-        to: r.to.table === tableName ? { ...r.to, columns: rename(r.to.columns) } : r.to,
+        from: sameName(r.from.table, tableName)
+          ? { ...r.from, columns: rename(r.from.columns) }
+          : r.from,
+        to: sameName(r.to.table, tableName) ? { ...r.to, columns: rename(r.to.columns) } : r.to,
       })),
     };
   }
@@ -218,11 +222,11 @@ export function deleteColumn(
   const column = table?.columns[index];
   if (!table || !column) return fail("컬럼을 찾을 수 없습니다");
   const uses = (end: { table: string; columns: string[] }) =>
-    end.table === tableName && end.columns.includes(column.name);
+    sameName(end.table, tableName) && end.columns.some((c) => sameName(c, column.name));
   const relationships = doc.relationships.filter((r) => !uses(r.from) && !uses(r.to));
   const next = mapTable(doc, tableName, (t) => {
     const indexes = (t.indexes ?? [])
-      .map((ix) => ({ ...ix, columns: ix.columns.filter((c) => c !== column.name) }))
+      .map((ix) => ({ ...ix, columns: ix.columns.filter((c) => !sameName(c, column.name)) }))
       .filter((ix) => ix.columns.length > 0);
     return compact({
       ...t,
@@ -263,7 +267,7 @@ export function connectTables(
 
   const usedAsFk = new Set(
     doc.relationships
-      .filter((r) => r.from.table === child.name)
+      .filter((r) => sameName(r.from.table, child.name))
       .flatMap((r) => r.from.columns.map((c) => c.toLowerCase())),
   );
   const columns = [...child.columns];
@@ -309,8 +313,8 @@ export function connectTables(
   const parentColumns = pkColumns.map((c) => c.name);
   const duplicate = doc.relationships.some(
     (r) =>
-      r.from.table === child.name &&
-      r.to.table === parent.name &&
+      sameName(r.from.table, child.name) &&
+      sameName(r.to.table, parent.name) &&
       r.from.columns.join() === fkNames.join() &&
       r.to.columns.join() === parentColumns.join(),
   );
@@ -361,12 +365,12 @@ export function updateRelationship(
 ): EditResult {
   const rel = doc.relationships[index];
   if (!rel) return fail("관계를 찾을 수 없습니다");
-  const child = doc.tables.find((t) => t.name === rel.from.table);
+  const child = findTable(doc, rel.from.table);
   if (!child) return fail(`테이블을 찾을 수 없습니다: ${rel.from.table}`);
 
   const identifying = patch.identifying ?? !!rel.identifying;
   const cardinality = patch.cardinality ?? rel.cardinality;
-  if (identifying && rel.from.table === rel.to.table) {
+  if (identifying && sameName(rel.from.table, rel.to.table)) {
     return fail("자기 자신과의 관계는 식별 관계로 만들 수 없습니다");
   }
   const fkColumns = new Set(rel.from.columns);

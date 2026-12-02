@@ -10,6 +10,7 @@ import {
   deleteRelationship,
   deleteTable,
   type EditResult,
+  renameTable,
   setRelationshipRoute,
   moveColumn,
   updateColumn,
@@ -222,6 +223,41 @@ describe("테이블 삭제", () => {
       next.relationships.some((r) => r.to.table === "member" || r.from.table === "member"),
     ).toBe(false);
     expect(next.layout?.member).toBeUndefined();
+  });
+});
+
+describe("대소문자가 다른 참조", () => {
+  // 손으로 쓴 JSON은 관계가 테이블·컬럼 이름을 다른 대소문자로 가리킬 수 있다
+  const shouted = (): ErdDocument => ({
+    ...sampleDoc,
+    relationships: sampleDoc.relationships.map((r) =>
+      r.to.table === "member"
+        ? { ...r, to: { table: "MEMBER", columns: r.to.columns.map((c) => c.toUpperCase()) } }
+        : r,
+    ),
+  });
+
+  it("테이블 이름을 바꾸면 대소문자가 다른 참조도 따라 바뀐다", () => {
+    const r = must(renameTable(shouted(), "member", "users"));
+    expect(r.doc.relationships.some((x) => x.to.table === "MEMBER")).toBe(false);
+    expect(r.doc.relationships.filter((x) => x.to.table === "users").length).toBeGreaterThan(0);
+  });
+
+  it("테이블을 지우면 대소문자가 다른 참조 관계도 지운다", () => {
+    const doc = deleteTable(shouted(), "member");
+    expect(doc.relationships.some((x) => x.to.table.toLowerCase() === "member")).toBe(false);
+  });
+
+  it("부모 컬럼 이름을 바꾸거나 지우면 대소문자가 다른 참조도 반영한다", () => {
+    const pk = table(sampleDoc, "member").columns[0]!.name;
+    const renamed = must(updateColumn(shouted(), "member", 0, { name: "mid" }));
+    const toMember = renamed.doc.relationships.filter((x) => x.to.table === "MEMBER");
+    expect(toMember.length).toBeGreaterThan(0);
+    expect(toMember.every((x) => x.to.columns[0] === "mid")).toBe(true);
+    expect(toMember.some((x) => x.to.columns[0] === pk.toUpperCase())).toBe(false);
+
+    const removed = must(deleteColumn(shouted(), "member", 0));
+    expect(removed.doc.relationships.some((x) => x.to.table === "MEMBER")).toBe(false);
   });
 });
 

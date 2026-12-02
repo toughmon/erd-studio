@@ -7,15 +7,18 @@ use std::path::Path;
 
 use serde::Serialize;
 use tauri::ipc::Channel;
-use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use ts_rs::TS;
 
 use crate::acp::{self, AcpProgress, AcpState, ImportRequest, MAX_AGENT_SOURCE_BYTES, SourceKind};
-use crate::documents::{DocumentFiles, file_name_of, with_document_extension, write_document};
+use crate::documents::{
+    DocumentFiles, file_name_of, with_document_extension, with_sql_extension, write_atomic,
+    write_document,
+};
 use crate::error::AppError;
 use crate::files::{MAX_IMPORT_BYTES, check_extension, decode_text, read_limited};
 use crate::model::ErdDocument;
-use crate::validate::validate;
+use crate::validate::{canonicalize_names, validate};
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -85,12 +88,13 @@ pub fn load_document(path: &Path) -> Result<OpenedDocument, AppError> {
     check_extension(path, &["json"])?;
     let bytes = read_limited(path, MAX_IMPORT_BYTES)?;
     let decoded = decode_text(&bytes);
-    let document: ErdDocument =
+    let mut document: ErdDocument =
         serde_json::from_str(&decoded.text).map_err(|e| AppError::InvalidJson(e.to_string()))?;
     let issues = validate(&document);
     if !issues.is_empty() {
         return Err(AppError::Invalid(issues));
     }
+    canonicalize_names(&mut document);
     Ok(OpenedDocument {
         file_name: file_name_of(path),
         document,
@@ -122,6 +126,7 @@ pub async fn save_document(
         return Err(AppError::Invalid(issues));
     }
 
+    let app_for_confirm = app.clone();
     let existing = handle.filter(|_| !save_as).and_then(|h| files.path(h));
     let path = match existing {
         Some(path) => path,
@@ -148,11 +153,15 @@ pub async fn save_document(
             let Some(picked) = picked else {
                 return Ok(None);
             };
-            with_document_extension(
-                picked
-                    .into_path()
-                    .map_err(|e| AppError::Dialog(e.to_string()))?,
-            )
+            let picked = picked
+                .into_path()
+                .map_err(|e| AppError::Dialog(e.to_string()))?;
+            let path = with_document_extension(picked.clone());
+            // 확장자를 붙여 이름이 바뀌었으면 OS 대화상자는 그 파일의 덮어쓰기를 묻지 않았다
+            if path != picked && path.exists() && !confirm_replace(&app_for_confirm, &path).await? {
+                return Ok(None);
+            }
+            path
         }
     };
 
@@ -166,6 +175,77 @@ pub async fn save_document(
         file_name: file_name_of(&path),
         handle: files.register(path),
     }))
+}
+
+/// 이미 있는 파일을 바꿀지 묻는다
+async fn confirm_replace(app: &tauri::AppHandle, path: &Path) -> Result<bool, AppError> {
+    let message = format!("{} 파일이 이미 있습니다. 바꿀까요?", file_name_of(path));
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .message(message)
+            .title("파일 저장")
+            .kind(MessageDialogKind::Warning)
+            .buttons(MessageDialogButtons::OkCancelCustom(
+                "바꾸기".into(),
+                "취소".into(),
+            ))
+            .blocking_show()
+    })
+    .await
+    .map_err(|e| AppError::Dialog(e.to_string()))
+}
+
+/// DDL 스크립트 상한. 화면이 만든 글이지만 크기는 제한한다
+pub const MAX_EXPORT_BYTES: usize = 20 * 1024 * 1024;
+
+/// 화면이 만든 DDL 스크립트를 .sql 파일로 저장한다.
+/// 위치는 OS 대화상자로 받는다. 저장한 파일 이름을 돌려주고, 취소하면 `None`.
+#[tauri::command]
+pub async fn export_sql(
+    app: tauri::AppHandle,
+    text: String,
+    file_name: String,
+) -> Result<Option<String>, AppError> {
+    if text.len() > MAX_EXPORT_BYTES {
+        return Err(AppError::FileTooLarge {
+            size: text.len() as u64,
+            limit: MAX_EXPORT_BYTES as u64,
+        });
+    }
+    let default_name: String = file_name
+        .replace(['/', '\\', ':'], "_")
+        .chars()
+        .take(120)
+        .collect();
+    let dialog_app = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        dialog_app
+            .dialog()
+            .file()
+            .set_title("DDL 내보내기")
+            .add_filter("SQL 스크립트", &["sql"])
+            .set_file_name(default_name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| AppError::Dialog(e.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let picked = picked
+        .into_path()
+        .map_err(|e| AppError::Dialog(e.to_string()))?;
+    let path = with_sql_extension(picked.clone());
+    if path != picked && path.exists() && !confirm_replace(&app, &path).await? {
+        return Ok(None);
+    }
+
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write_atomic(&target, text.as_bytes()))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e)))??;
+    Ok(Some(file_name_of(&path)))
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
