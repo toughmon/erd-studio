@@ -63,8 +63,10 @@ export function openFile(): void {
   }, "다른 파일을 열면");
 }
 
+/** 가져오기 창을 연다. 통째로 바꿀지(변경 사항이 사라지는지)는 창에서 변환을 시작할 때 묻는다 */
 export function openImport(kind: SourceKind): void {
-  guardUnsaved(() => useDiagramStore.getState().openImport(kind), "가져온 결과로 바꾸면");
+  commitPendingInput();
+  useDiagramStore.getState().openImport(kind);
 }
 
 /** 저장이 진행 중인지 (⌘S를 연달아 눌러도 저장 대화상자·쓰기가 겹치지 않게) */

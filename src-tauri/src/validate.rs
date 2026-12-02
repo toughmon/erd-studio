@@ -247,7 +247,7 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
 }
 
 /// 이름 비교 기준. 중복 검사와 참조 검사가 같은 기준을 쓴다 (MySQL 컬럼명처럼 대소문자 무시)
-fn same_name(a: &str, b: &str) -> bool {
+pub fn same_name(a: &str, b: &str) -> bool {
     a == b || a.to_lowercase() == b.to_lowercase()
 }
 

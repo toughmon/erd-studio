@@ -28,8 +28,8 @@ use serde_json::{Value, json};
 use ts_rs::TS;
 
 use crate::error::AppError;
-use crate::model::ErdDocument;
-use crate::validate::{ValidationIssue, normalize, validate};
+use crate::model::{Column, ErdDocument, Table};
+use crate::validate::{ValidationIssue, normalize, same_name, validate};
 use launcher::Launcher;
 use rpc::{AgentProcess, Inbound, Reply, RpcError};
 
@@ -59,6 +59,20 @@ pub struct ImportRequest {
     #[serde(default)]
     #[ts(optional)]
     pub source_name: Option<String>,
+    /// 다이어그램에 이미 있고 이번 원문에는 없는 테이블 (새 부분만 가져올 때).
+    /// 에이전트에는 이름만 알려 이 테이블을 참조하는 관계를 만들게 하고,
+    /// 검증할 때는 이 테이블들이 있는 것으로 본다
+    #[serde(default)]
+    #[ts(optional, as = "Option<Vec<ExistingTable>>")]
+    pub existing_tables: Vec<ExistingTable>,
+}
+
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExistingTable {
+    pub name: String,
+    pub columns: Vec<String>,
 }
 
 /// 화면에 보내는 진행 상황
@@ -285,7 +299,7 @@ pub fn run_import(
             progress,
         )?;
         progress(AcpProgress::Validating);
-        match check_reply(&reply) {
+        match check_reply(&reply, &request.existing_tables) {
             Ok(mut document) => {
                 let missing = missing_tables(&expected_names, &document);
                 // 빠진 테이블이 있으면 한 번 더 요청한다. 그래도 빠지면 결과와 함께 알린다
@@ -518,7 +532,7 @@ impl Problem {
     }
 }
 
-fn check_reply(reply: &str) -> Result<ErdDocument, Problem> {
+fn check_reply(reply: &str, existing: &[ExistingTable]) -> Result<ErdDocument, Problem> {
     let mut document = match prompt::parse_document(reply) {
         Ok(document) => document,
         // Claude Code는 로그인이 안 돼 있으면 오류를 답 텍스트로 돌려준다
@@ -536,13 +550,51 @@ fn check_reply(reply: &str) -> Result<ErdDocument, Problem> {
             "입력에서 테이블을 하나도 찾지 못했습니다".to_string(),
         ));
     }
+    // 이미 있는 테이블을 참조하는 관계도 검증하도록, 그 테이블을 잠시 넣었다가 뺀다
+    let own_tables = document.tables.len();
+    document.tables.extend(stub_tables(existing, &document));
     let issues = validate(&document);
     if issues.is_empty() {
         normalize(&mut document);
+        document.tables.truncate(own_tables);
         Ok(document)
     } else {
         Err(Problem::Invalid(issues))
     }
+}
+
+/// 결과에 없는 기존 테이블의 자리표시 (이름과 컬럼 이름만 쓴다)
+fn stub_tables(existing: &[ExistingTable], document: &ErdDocument) -> Vec<Table> {
+    existing
+        .iter()
+        .filter(|e| !e.name.trim().is_empty())
+        .filter(|e| !document.tables.iter().any(|t| same_name(&t.name, &e.name)))
+        .take(crate::validate::MAX_TABLES)
+        .map(|e| Table {
+            name: e.name.clone(),
+            logical_name: None,
+            comment: None,
+            columns: e
+                .columns
+                .iter()
+                .filter(|c| !c.trim().is_empty())
+                .map(|c| Column {
+                    name: c.clone(),
+                    logical_name: None,
+                    data_type: "INT".to_string(),
+                    pk: false,
+                    nullable: true,
+                    unique: false,
+                    auto_increment: false,
+                    default: None,
+                    comment: None,
+                })
+                .collect(),
+            indexes: Vec::new(),
+            options: None,
+            color: None,
+        })
+        .collect()
 }
 
 fn looks_like_auth_error(text: &str) -> bool {
@@ -661,11 +713,38 @@ mod tests {
         })
     }
 
+    #[test]
+    fn accepts_relationships_to_existing_tables_and_leaves_them_out() {
+        let reply = r#"```json
+{"format":"erd-schema","version":1,"dialect":"mysql","tables":[{"name":"coupon","columns":[{"name":"coupon_id","type":"BIGINT","pk":true,"nullable":false},{"name":"member_id","type":"BIGINT","nullable":false}]}],"relationships":[{"from":{"table":"coupon","columns":["member_id"]},"to":{"table":"MEMBER","columns":["MEMBER_ID"]},"cardinality":"many-to-one","optionality":{"from":"mandatory","to":"optional"}}]}
+```"#;
+        // 기존 테이블을 모르면 관계가 없는 테이블을 가리켜 검증에 걸린다
+        assert!(matches!(check_reply(reply, &[]), Err(Problem::Invalid(_))));
+
+        let existing = [ExistingTable {
+            name: "member".into(),
+            columns: vec!["member_id".into(), "email".into()],
+        }];
+        let Ok(doc) = check_reply(reply, &existing) else {
+            panic!("기존 테이블을 참조하는 관계는 통과해야 한다");
+        };
+        assert_eq!(doc.tables.len(), 1, "자리표시 테이블은 결과에서 뺀다");
+        assert_eq!(
+            doc.relationships[0].to.table, "member",
+            "이름은 기존 테이블에 맞춘다"
+        );
+        assert_eq!(
+            doc.relationships[0].to.columns,
+            vec!["member_id".to_string()]
+        );
+    }
+
     fn sql_request() -> ImportRequest {
         ImportRequest {
             kind: SourceKind::Sql,
             text: "CREATE TABLE team (id INT PRIMARY KEY);".to_string(),
             source_name: Some("league.sql".to_string()),
+            existing_tables: Vec::new(),
         }
     }
 
@@ -759,6 +838,7 @@ mod tests {
                 "CREATE TABLE team (id INT PRIMARY KEY);\nCREATE TABLE coach (id INT PRIMARY KEY);"
                     .to_string(),
             source_name: None,
+            existing_tables: Vec::new(),
         };
         let mut events = Vec::new();
         let outcome = run_import(

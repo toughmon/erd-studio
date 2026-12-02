@@ -95,6 +95,8 @@ type DiagramState = {
   loadDocument: (doc: ErdDocument, fileName: string | null, handle?: number | null) => void;
   /** 저장을 마쳤을 때. `saved`는 실제로 저장한 문서 (생략하면 지금 문서) */
   markSaved: (fileName: string, handle: number, saved?: ErdDocument) => void;
+  /** 가져온 결과를 지금 문서에 합친 결과로 바꾼다 (되돌리기 가능, 화면 맞춤) */
+  applyMerged: (doc: ErdDocument) => void;
   setAutoSave: (status: AutoSaveStatus) => void;
   select: (selection: Selection) => void;
   setNameMode: (mode: NameMode) => void;
@@ -291,6 +293,8 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       }),
 
     setAutoSave: (autoSave) => set({ autoSave }),
+
+    applyMerged: (doc) => commit(doc, undefined, { fitRequest: get().fitRequest + 1 }),
 
     select: (selection) => set({ selection }),
 

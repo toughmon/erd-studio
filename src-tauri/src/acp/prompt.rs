@@ -65,7 +65,7 @@ Ground rules:
 
 Output format: one JSON object that validates against the JSON Schema at the end of this message, with "format": "erd-schema", "version": 1 and "dialect": "mysql". Do not include "layout", "view", "color" or "route".
 
-{rules}
+{rules}{existing}
 
 {boundary}
 {text}
@@ -74,6 +74,24 @@ Output format: one JSON object that validates against the JSON Schema at the end
 JSON Schema of the output:
 {SCHEMA}"#,
         text = request.text,
+        existing = existing_tables_note(request),
+    )
+}
+
+/// 다이어그램에 이미 있는 테이블 이름. 원문이 이 테이블을 참조해도 관계를 만들 수 있게 알린다
+fn existing_tables_note(request: &ImportRequest) -> String {
+    let names: Vec<&str> = request
+        .existing_tables
+        .iter()
+        .map(|t| t.name.as_str())
+        .filter(|n| !n.trim().is_empty())
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    let list = serde_json::to_string(&names).unwrap_or_default();
+    format!(
+        "\n\nThe diagram already contains these tables, which are not part of the input: {list}. The input may reference them, for example in foreign keys. Create those relationships as usual, using the referenced names exactly as listed. Do not output these tables unless the input itself defines them."
     )
 }
 
@@ -159,7 +177,23 @@ mod tests {
             kind,
             text: text.to_string(),
             source_name: Some("shop\n.sql".to_string()),
+            existing_tables: Vec::new(),
         }
+    }
+
+    #[test]
+    fn prompt_lists_existing_tables_only_when_given() {
+        let plain = conversion_prompt(&request(SourceKind::Sql, "CREATE TABLE a (id INT);"));
+        assert!(!plain.contains("already contains"));
+        let mut with_existing = request(SourceKind::Sql, "CREATE TABLE a (id INT);");
+        with_existing.existing_tables = vec![super::super::ExistingTable {
+            name: "member".into(),
+            columns: vec!["member_id".into()],
+        }];
+        let p = conversion_prompt(&with_existing);
+        assert!(p.contains(
+            r#"already contains these tables, which are not part of the input: ["member"]"#
+        ));
     }
 
     #[test]

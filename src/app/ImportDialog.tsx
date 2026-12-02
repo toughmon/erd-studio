@@ -24,6 +24,15 @@ import {
   toAppError,
 } from "../lib/ipc";
 import { useFocusTrap } from "../components/useFocusTrap";
+import { existingTablesFor, type ImportPlan, nothingToSend, planImport } from "../model/importPlan";
+import { canvasAspect } from "../model/layout";
+import {
+  applyRemovals,
+  isEmptyRemovals,
+  mergeImported,
+  type Removals,
+  removalsFor,
+} from "../model/merge";
 import { useDiagramStore } from "../model/store";
 import {
   applyProgress,
@@ -59,7 +68,17 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
   const closeImport = useDiagramStore((s) => s.closeImport);
   const loadDocument = useDiagramStore((s) => s.loadDocument);
   const showNotice = useDiagramStore((s) => s.showNotice);
+  const applyMerged = useDiagramStore((s) => s.applyMerged);
+  const askConfirm = useDiagramStore((s) => s.askConfirm);
+  const document = useDiagramStore((s) => s.document);
+  const dirty = useDiagramStore((s) => s.dirty);
   const hasTables = useDiagramStore((s) => s.screen === "editor" && s.document.tables.length > 0);
+  /** 기존 다이어그램이 있을 때: 새 부분만 더할지(기본), 통째로 바꿀지 */
+  const [mode, setMode] = useState<"merge" | "replace">("merge");
+  const merging = hasTables && mode === "merge";
+  /** 합칠 때 원문에 없는 테이블·컬럼·관계는 지운다 (원문에 맞추기) */
+  const [prune, setPrune] = useState(true);
+  const pruning = merging && prune;
 
   const [kind, setKind] = useState<SourceKind>(initialKind);
   const [source, setSource] = useState<Source>({ text: "", fileName: null, encoding: null });
@@ -82,10 +101,37 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
 
   const running = phase.kind === "running";
   const maxBytes = status && status !== "loading" ? status.maxSourceBytes : FALLBACK_MAX_BYTES;
-  const bytes = useMemo(() => new TextEncoder().encode(source.text).length, [source.text]);
+  // 새 부분만 가져올 때는 이미 있는 테이블을 빼고 보낸다 (토큰 절약)
+  const plan = useMemo<ImportPlan | null>(
+    () => (merging && source.text.trim() ? planImport(kind, source.text, document) : null),
+    [merging, kind, source.text, document],
+  );
+  const sendText = plan?.text ?? source.text;
+  const bytes = useMemo(() => new TextEncoder().encode(sendText).length, [sendText]);
   const tooLarge = bytes > maxBytes;
   const agentReady = status !== "loading" && !!status?.available;
-  const canSubmit = agentReady && !running && source.text.trim() !== "" && !tooLarge;
+  const nothingNew = !!plan && nothingToSend(plan);
+  const canSubmit = agentReady && !running && source.text.trim() !== "" && !tooLarge && !nothingNew;
+  // 보내기 전에 미리 보여 줄 지울 것 (JSON에서 보낸 테이블의 관계는 결과를 받아야 알 수 있다)
+  const removals = useMemo(
+    () => (plan && pruning ? removalsFor(document, plan) : null),
+    [plan, pruning, document],
+  );
+  /** 더할 것은 없고 지울 것만 있으면 에이전트 없이 바로 맞춘다 */
+  const localOnly = nothingNew && !!removals && !isEmptyRemovals(removals);
+
+  const applyLocal = () => {
+    if (!plan || running) return;
+    const current = useDiagramStore.getState().document;
+    const removed = removalsFor(current, plan);
+    applyMerged(applyRemovals(current, removed));
+    closeImport();
+    showNotice({
+      tone: "info",
+      title: `원문에 맞췄습니다: ${describeRemovals(removed)}를 지웠습니다`,
+      lines: [...removalLines(removed), "에이전트는 부르지 않았습니다. 되돌리려면 ⌘Z / Ctrl+Z"],
+    });
+  };
 
   const close = () => {
     if (running) void cancelImport();
@@ -118,18 +164,42 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
     }
   };
 
-  const submit = async () => {
+  const submit = () => {
     if (!canSubmit) return;
+    if (hasTables && !merging && dirty) {
+      askConfirm({
+        title: "저장하지 않은 변경 사항이 있습니다",
+        message: "가져온 결과로 바꾸면 지금 문서의 변경 내용은 사라집니다. 계속할까요?",
+        confirmLabel: "바꾸고 계속",
+        onConfirm: () => void run(),
+      });
+      return;
+    }
+    void run();
+  };
+
+  const run = async () => {
     const startedAt = Date.now();
+    const sentPlan = plan;
+    const sentPruning = pruning;
     setPhase({
       kind: "running",
       last: null,
-      tracker: startProgress(source.text.length, startedAt),
+      tracker: startProgress(sendText.length, startedAt),
       startedAt,
     });
     try {
-      const { document, missingTables, expectedTables } = await importWithAgent(
-        { kind, text: source.text, sourceName: source.fileName ?? undefined },
+      const {
+        document: result,
+        missingTables,
+        expectedTables,
+      } = await importWithAgent(
+        {
+          kind,
+          text: sendText,
+          sourceName: source.fileName ?? undefined,
+          existingTables: sentPlan ? existingTablesFor(sentPlan, document) : undefined,
+        },
         (progress) => {
           const now = Date.now();
           setPhase((p) =>
@@ -139,20 +209,49 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
           );
         },
       );
-      loadDocument(document, null);
+
+      let summary: string;
+      const notes: string[] = [];
+      if (sentPlan) {
+        // 가져오는 동안 고친 내용도 살리도록 지금 문서에 합친다
+        const current = useDiagramStore.getState().document;
+        const merged = mergeImported(current, result, canvasAspect());
+        const removed = sentPruning
+          ? removalsFor(merged.document, sentPlan, result)
+          : { tables: [], columns: [], relationships: [] };
+        applyMerged(applyRemovals(merged.document, removed));
+        const { addedTables, addedColumns, extendedTables, addedRelationships } = merged.summary;
+        summary =
+          addedTables.length + addedColumns + addedRelationships === 0
+            ? "새로 추가할 내용이 없었습니다"
+            : `새 테이블 ${addedTables.length}개, 컬럼 ${addedColumns}개, 관계 ${addedRelationships}개를 추가했습니다`;
+        if (!isEmptyRemovals(removed)) {
+          summary += ` · ${describeRemovals(removed)}를 지웠습니다`;
+          notes.push(...removalLines(removed));
+        }
+        if (extendedTables.length > 0) {
+          notes.push(`컬럼을 더한 테이블: ${listNames(extendedTables)}`);
+        }
+        const skipped = sentPlan.tables.filter((t) => t.status === "same").length;
+        if (skipped > 0) notes.push(`이미 있는 테이블 ${skipped}개는 보내지 않았습니다`);
+        notes.push("남은 테이블의 위치·선·내용은 그대로입니다. 되돌리려면 ⌘Z / Ctrl+Z");
+      } else {
+        loadDocument(result, null);
+        summary = `테이블 ${result.tables.length}개, 관계 ${result.relationships.length}개를 가져왔습니다`;
+        notes.push("Claude Code가 만든 결과입니다. 내용을 확인한 뒤 사용하세요.");
+      }
       closeImport();
-      const summary = `테이블 ${document.tables.length}개, 관계 ${document.relationships.length}개를 가져왔습니다`;
       const short =
         missingTables.length === 0 &&
         expectedTables !== null &&
         kind === "json" &&
-        document.tables.length < expectedTables;
+        result.tables.length < expectedTables;
       if (missingTables.length > 0) {
         showNotice({
           tone: "error",
           title: `${summary} — 원문의 테이블 ${missingTables.length}개가 빠졌습니다`,
           lines: [
-            `빠진 테이블: ${missingTables.slice(0, 20).join(", ")}${missingTables.length > 20 ? " 외" : ""}`,
+            `빠진 테이블: ${listNames(missingTables)}`,
             "다시 가져오거나, 빠진 테이블만 따로 가져와 확인하세요.",
           ],
         });
@@ -163,11 +262,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
           lines: ["빠진 테이블이 없는지 확인하세요."],
         });
       } else {
-        showNotice({
-          tone: "info",
-          title: summary,
-          lines: ["Claude Code가 만든 결과입니다. 내용을 확인한 뒤 사용하세요."],
-        });
+        showNotice({ tone: "info", title: summary, lines: notes });
       }
     } catch (e) {
       const error = toAppError(e);
@@ -229,6 +324,23 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
 
           <AgentStatusLine status={status} />
 
+          {hasTables && !running ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <ModePicker mode={mode} onChange={setMode} />
+              {merging ? (
+                <label className="flex items-center gap-1.5 text-[12px] text-ink-2">
+                  <input
+                    type="checkbox"
+                    checked={prune}
+                    onChange={(e) => setPrune(e.target.checked)}
+                    className="accent-[var(--accent)]"
+                  />
+                  원문에 없는 테이블·컬럼·관계는 지우기
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+
           {phase.kind === "running" ? (
             <ProgressView
               kind={kind}
@@ -272,6 +384,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
                 aria-label={`${KIND_LABEL[kind]} 원문`}
                 className="h-[300px] w-full resize-none rounded-lg border border-line bg-field p-3 font-mono text-[12px] leading-5 text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
+              {plan ? <PlanLine plan={plan} removals={removals} /> : null}
               {tooLarge ? (
                 <p className="text-[12px] text-danger">
                   한 번에 보낼 수 있는 크기를 넘었습니다. 스크립트를 나눠서 가져오세요.
@@ -285,9 +398,13 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
 
         <footer className="flex items-center gap-2 border-t border-line px-4 py-3">
           <p className="text-[12px] text-ink-3">
-            {hasTables
-              ? "지금 열린 다이어그램은 가져온 결과로 바뀝니다."
-              : "가져온 결과는 새 다이어그램으로 열립니다."}
+            {pruning
+              ? "원문에 맞춰 새 것은 더하고 없는 것은 지웁니다. 남는 테이블의 배치와 선은 그대로입니다."
+              : merging
+                ? "새 테이블·컬럼·관계만 지금 다이어그램에 더합니다. 기존 배치와 선은 그대로입니다."
+                : hasTables
+                  ? "지금 열린 다이어그램은 가져온 결과로 바뀝니다."
+                  : "가져온 결과는 새 다이어그램으로 열립니다."}
           </p>
           <div className="ml-auto flex gap-2">
             <button
@@ -297,23 +414,172 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
             >
               {running ? "변환 취소" : "닫기"}
             </button>
-            <button
-              type="button"
-              onClick={submit}
-              disabled={!canSubmit}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {running ? (
-                <LoaderCircle size={14} className="animate-spin" />
-              ) : (
-                <Sparkles size={14} />
-              )}
-              {running ? "변환 중…" : "Claude Code로 변환"}
-            </button>
+            {localOnly ? (
+              <button
+                type="button"
+                onClick={applyLocal}
+                title="더할 것이 없어 에이전트를 부르지 않고 바로 지웁니다"
+                className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover"
+              >
+                원문에 맞추기
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={submit}
+                disabled={!canSubmit}
+                className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {running ? (
+                  <LoaderCircle size={14} className="animate-spin" />
+                ) : (
+                  <Sparkles size={14} />
+                )}
+                {running ? "변환 중…" : "Claude Code로 변환"}
+              </button>
+            )}
           </div>
         </footer>
       </div>
     </div>
+  );
+}
+
+function listNames(names: string[]): string {
+  return `${names.slice(0, 20).join(", ")}${names.length > 20 ? " 외" : ""}`;
+}
+
+/** 기존 다이어그램에 새 부분만 더할지, 통째로 바꿀지 */
+function ModePicker({
+  mode,
+  onChange,
+}: {
+  mode: "merge" | "replace";
+  onChange: (mode: "merge" | "replace") => void;
+}) {
+  const options: ["merge" | "replace", string, string][] = [
+    [
+      "merge",
+      "기존에 합치기",
+      "이미 있는 테이블은 보내지 않고 바뀐 부분만 반영합니다. 기존 배치와 선은 그대로",
+    ],
+    ["replace", "통째로 바꾸기", "원문 전체를 보내고 결과로 다이어그램을 바꿉니다"],
+  ];
+  return (
+    <div className="flex items-center gap-2 text-[12px]">
+      <span className="text-ink-3">가져오는 방식</span>
+      <div className="flex items-center rounded-md border border-line bg-field p-0.5" role="group">
+        {options.map(([value, label, title]) => (
+          <button
+            key={value}
+            type="button"
+            title={title}
+            aria-pressed={mode === value}
+            onClick={() => onChange(value)}
+            className={`h-6 rounded px-2.5 whitespace-nowrap ${
+              mode === value
+                ? "bg-raised font-medium text-ink shadow-sm"
+                : "text-ink-2 hover:text-ink"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 보내기 전에: 원문 중 무엇을 보내고 무엇을 건너뛰는지 */
+function describeRemovals(r: Removals): string {
+  return [
+    r.tables.length > 0 ? `테이블 ${r.tables.length}개` : null,
+    r.columns.length > 0 ? `컬럼 ${r.columns.length}개` : null,
+    r.relationships.length > 0 ? `관계 ${r.relationships.length}개` : null,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function removalLines(r: Removals): string[] {
+  return [
+    r.tables.length > 0 ? `지운 테이블: ${listNames(r.tables)}` : null,
+    r.columns.length > 0
+      ? `지운 컬럼: ${listNames(r.columns.map((c) => `${c.table}.${c.column}`))}`
+      : null,
+  ].filter((l): l is string => l !== null);
+}
+
+/** 보내기 전에: 원문 중 무엇을 보내고 무엇을 건너뛰는지, 무엇을 지우는지 */
+function PlanLine({ plan, removals }: { plan: ImportPlan; removals: Removals | null }) {
+  const removeLine =
+    removals && !isEmptyRemovals(removals) ? (
+      <p
+        className="text-[12px] text-danger"
+        title={[
+          ...removalLines(removals),
+          ...(removals.relationships.length > 0
+            ? [
+                `지울 관계: ${listNames(
+                  removals.relationships.map((r) => `${r.from.table} → ${r.to.table}`),
+                )}`,
+              ]
+            : []),
+        ].join("\n")}
+      >
+        원문에 없어 지울 것: <span className="font-medium">{describeRemovals(removals)}</span>
+        {removals.tables.length > 0 ? ` (${listNames(removals.tables)})` : ""}
+      </p>
+    ) : null;
+  return (
+    <div className="flex flex-col gap-0.5">
+      <SendLine plan={plan} />
+      {removeLine}
+      {!plan.understood && removals ? (
+        <p className="text-[12px] text-ink-3">원문을 읽지 못해 지울 것은 정하지 않습니다.</p>
+      ) : null}
+    </div>
+  );
+}
+
+function SendLine({ plan }: { plan: ImportPlan }) {
+  if (!plan.understood) {
+    return (
+      <p className="text-[12px] text-ink-3">
+        원문에서 테이블을 찾지 못해 전체를 보냅니다. 결과에서 새 부분만 더합니다.
+      </p>
+    );
+  }
+  const fresh = plan.tables.filter((t) => t.status === "new");
+  const changed = plan.tables.filter((t) => t.status === "changed");
+  const same = plan.tables.filter((t) => t.status === "same");
+  if (fresh.length + changed.length === 0) {
+    return (
+      <p className="text-[12px] text-ink-2">
+        원문의 테이블 {same.length}개가 모두 다이어그램에 있습니다. 새로 더할 내용은 없습니다.
+      </p>
+    );
+  }
+  const detail = [
+    fresh.length > 0 ? `새 테이블: ${listNames(fresh.map((t) => t.name))}` : null,
+    changed.length > 0
+      ? `바뀐 테이블: ${changed
+          .map((t) => (t.newColumns.length > 0 ? `${t.name}(+${t.newColumns.join(", ")})` : t.name))
+          .join(", ")}`
+      : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return (
+    <p className="text-[12px] text-ink-2" title={detail}>
+      <span className="font-medium text-ink">
+        {fresh.length > 0 ? `새 테이블 ${fresh.length}개` : ""}
+        {fresh.length > 0 && changed.length > 0 ? " · " : ""}
+        {changed.length > 0 ? `바뀐 테이블 ${changed.length}개` : ""}
+      </span>
+      만 보냅니다
+      {same.length > 0 ? ` (이미 있는 ${same.length}개는 건너뜀 — 토큰 절약)` : ""}
+    </p>
   );
 }
 
