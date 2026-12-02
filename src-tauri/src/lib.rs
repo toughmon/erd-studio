@@ -24,6 +24,7 @@ pub fn run() {
             commands::acp_status,
             commands::acp_import,
             commands::acp_cancel,
+            commands::acp_profiles,
             window_guard::set_unsaved,
             window_guard::set_window_theme,
             window_guard::set_window_fullscreen,

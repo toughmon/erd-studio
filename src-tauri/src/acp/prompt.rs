@@ -178,6 +178,7 @@ mod tests {
             text: text.to_string(),
             source_name: Some("shop\n.sql".to_string()),
             existing_tables: Vec::new(),
+            profile: None,
         }
     }
 

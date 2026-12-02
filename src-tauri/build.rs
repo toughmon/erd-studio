@@ -11,6 +11,7 @@ fn main() {
             "acp_status",
             "acp_import",
             "acp_cancel",
+            "acp_profiles",
             "set_unsaved",
             "set_window_theme",
             "set_window_fullscreen",

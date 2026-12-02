@@ -5,6 +5,7 @@
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
 import type { AcpProgress } from "../bindings/AcpProgress";
 import type { AcpStatus } from "../bindings/AcpStatus";
+import type { AgentProfile } from "../bindings/AgentProfile";
 import type { AppInfo } from "../bindings/AppInfo";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { ImportOutcome } from "../bindings/ImportOutcome";
@@ -87,6 +88,12 @@ export function pickImportFile(kind: SourceKind): Promise<PickedSource | null> {
 export async function getAcpStatus(): Promise<AcpStatus | null> {
   if (!isTauri()) return null;
   return call<AcpStatus>("acp_status");
+}
+
+/** 가져오기에 쓸 수 있는 Claude Code 계정(설정 폴더) 목록. 첫 항목은 기본 설정 */
+export async function listAgentProfiles(): Promise<AgentProfile[]> {
+  if (!isTauri()) return [];
+  return call<AgentProfile[]>("acp_profiles");
 }
 
 /**

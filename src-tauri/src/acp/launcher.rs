@@ -23,6 +23,20 @@ pub struct Launcher {
     pub env: Vec<(String, String)>,
     /// 화면에 보여 줄 실행 방법
     pub label: String,
+    /// 쓸 Claude Code 설정 폴더 (계정)
+    pub config_dir: ConfigDir,
+}
+
+/// 에이전트의 `CLAUDE_CONFIG_DIR`
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ConfigDir {
+    /// 앱이 받은 환경 그대로
+    #[default]
+    Inherit,
+    /// 기본 설정 (`~/.claude`): 물려받은 `CLAUDE_CONFIG_DIR`도 지운다
+    Default,
+    /// 이 폴더의 설정
+    Dir(PathBuf),
 }
 
 pub fn resolve() -> Result<Launcher, String> {
@@ -37,6 +51,7 @@ pub fn resolve() -> Result<Launcher, String> {
             path_env,
             env,
             label: ADAPTER_BIN.to_string(),
+            config_dir: ConfigDir::Inherit,
         });
     }
     if let Some(program) = find_program("npx", &path_env) {
@@ -47,6 +62,7 @@ pub fn resolve() -> Result<Launcher, String> {
             path_env,
             env,
             label: format!("npx {spec}"),
+            config_dir: ConfigDir::Inherit,
         });
     }
     Err("Node.js(npx)를 찾지 못했습니다. Node.js 22 이상과 Claude Code를 설치하세요".to_string())

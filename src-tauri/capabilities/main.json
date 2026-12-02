@@ -12,6 +12,7 @@
     "allow-acp-status",
     "allow-acp-import",
     "allow-acp-cancel",
+    "allow-acp-profiles",
     "allow-set-unsaved",
     "allow-set-window-theme",
     "allow-set-window-fullscreen",

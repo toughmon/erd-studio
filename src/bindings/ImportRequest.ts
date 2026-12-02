@@ -12,4 +12,8 @@ sourceName?: string,
  * 에이전트에는 이름만 알려 이 테이블을 참조하는 관계를 만들게 하고,
  * 검증할 때는 이 테이블들이 있는 것으로 본다
  */
-existingTables?: Array<ExistingTable>, };
+existingTables?: Array<ExistingTable>, 
+/**
+ * 쓸 Claude Code 계정 ([`profiles::list`]의 id). 없으면 앱이 받은 환경 그대로 실행한다
+ */
+profile?: string, };

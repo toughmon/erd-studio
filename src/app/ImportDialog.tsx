@@ -8,6 +8,7 @@ import {
   LoaderCircle,
   ShieldAlert,
   Sparkles,
+  UserRound,
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -15,12 +16,14 @@ import type { AcpProgress } from "../bindings/AcpProgress";
 import { CROW_FOOT_CENTER, PixelCrow } from "../components/PixelCrow";
 import { CROW_COLS, CROW_ROWS } from "../components/pixelCrowSprite";
 import type { AcpStatus } from "../bindings/AcpStatus";
+import type { AgentProfile } from "../bindings/AgentProfile";
 import type { SourceKind } from "../bindings/SourceKind";
 import {
   type AppError,
   cancelImport,
   getAcpStatus,
   importWithAgent,
+  listAgentProfiles,
   openDocument,
   pickImportFile,
   toAppError,
@@ -87,6 +90,10 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
   const [source, setSource] = useState<Source>({ text: "", fileName: null, encoding: null });
   const [status, setStatus] = useState<AcpStatus | null | "loading">("loading");
   const [phase, setPhase] = useState<Phase>({ kind: "edit" });
+  /** 이 Mac의 Claude Code 계정들. 토큰을 다 쓰면 다른 계정으로 바꿔 가져온다 */
+  const [profiles, setProfiles] = useState<AgentProfile[]>([]);
+  const [profileId, setProfileId] = useState<string | null>(() => loadProfileChoice());
+  const profile = profiles.find((p) => p.id === profileId) ?? profiles[0] ?? null;
   const textRef = useRef<HTMLTextAreaElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
   useFocusTrap(boxRef);
@@ -96,6 +103,9 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
     getAcpStatus()
       .then((s) => alive && setStatus(s))
       .catch(() => alive && setStatus(null));
+    listAgentProfiles()
+      .then((list) => alive && setProfiles(list))
+      .catch(() => alive && setProfiles([]));
     textRef.current?.focus();
     return () => {
       alive = false;
@@ -202,6 +212,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
           text: sendText,
           sourceName: source.fileName ?? undefined,
           existingTables: sentPlan ? existingTablesFor(sentPlan, document) : undefined,
+          profile: profile?.id,
         },
         (progress) => {
           const now = Date.now();
@@ -325,7 +336,20 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
             </p>
           </div>
 
-          <AgentStatusLine status={status} />
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <AgentStatusLine status={status} />
+            {profiles.length > 0 ? (
+              <ProfilePicker
+                profiles={profiles}
+                value={profile}
+                disabled={running}
+                onChange={(id) => {
+                  setProfileId(id);
+                  saveProfileChoice(id);
+                }}
+              />
+            ) : null}
+          </div>
 
           {!hasTables && !running ? (
             <BasePicker
@@ -414,7 +438,9 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
             </div>
           )}
 
-          {phase.kind === "error" ? <ErrorBox error={phase.error} /> : null}
+          {phase.kind === "error" ? (
+            <ErrorBox error={phase.error} canSwitchAccount={profiles.length > 1} />
+          ) : null}
         </div>
 
         <footer className="flex items-center gap-2 border-t border-line px-4 py-3">
@@ -844,7 +870,62 @@ function detailOf(progress: AcpProgress | null): string {
   }
 }
 
-function ErrorBox({ error }: { error: AppError }) {
+const PROFILE_KEY = "erd-studio.agentProfile";
+
+function loadProfileChoice(): string | null {
+  try {
+    return localStorage.getItem(PROFILE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function saveProfileChoice(id: string) {
+  try {
+    localStorage.setItem(PROFILE_KEY, id);
+  } catch {
+    // 저장하지 못해도 이번 창에서는 고른 계정을 쓴다
+  }
+}
+
+function profileLabel(p: AgentProfile): string {
+  return `${p.email ?? "계정 정보 없음"} (${p.source})`;
+}
+
+/** 가져오기에 쓸 Claude Code 계정. 토큰을 다 쓰면 다른 계정으로 바꾼다 */
+function ProfilePicker({
+  profiles,
+  value,
+  disabled,
+  onChange,
+}: {
+  profiles: AgentProfile[];
+  value: AgentProfile | null;
+  disabled: boolean;
+  onChange: (id: string) => void;
+}) {
+  return (
+    <label className="ml-auto flex min-w-0 items-center gap-1.5 text-[12px] text-ink-3">
+      <UserRound size={13} aria-hidden />
+      계정
+      <select
+        value={value?.id ?? ""}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        title={value?.organization ?? undefined}
+        className="h-7 max-w-[300px] min-w-0 truncate rounded-md border border-line bg-field px-1.5 text-ink outline-none focus:border-accent disabled:opacity-50"
+      >
+        {profiles.map((p) => (
+          <option key={p.id} value={p.id}>
+            {profileLabel(p)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function ErrorBox({ error, canSwitchAccount }: { error: AppError; canSwitchAccount: boolean }) {
   return (
     <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-[12px]">
       <p className="flex items-center gap-1.5 font-medium text-danger">
@@ -859,6 +940,12 @@ function ErrorBox({ error }: { error: AppError }) {
             </li>
           ))}
         </ul>
+      ) : null}
+      {canSwitchAccount && (error.code === "agent" || error.code === "agent_auth") ? (
+        <p className="mt-1.5 text-ink-2">
+          사용량 한도에 걸렸다면 위의 <span className="font-medium text-ink">계정</span>을 다른
+          계정으로 바꿔 다시 변환해 보세요.
+        </p>
       ) : null}
     </div>
   );

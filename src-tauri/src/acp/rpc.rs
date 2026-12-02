@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::CancelToken;
-use super::launcher::Launcher;
+use super::launcher::{ConfigDir, Launcher};
 
 /// 한 줄(메시지 하나) 상한. 넘으면 연결을 끊는다
 const MAX_LINE_BYTES: usize = 32 * 1024 * 1024;
@@ -74,6 +74,15 @@ impl AgentProcess {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        match &launcher.config_dir {
+            ConfigDir::Inherit => {}
+            ConfigDir::Default => {
+                command.env_remove("CLAUDE_CONFIG_DIR");
+            }
+            ConfigDir::Dir(dir) => {
+                command.env("CLAUDE_CONFIG_DIR", dir);
+            }
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

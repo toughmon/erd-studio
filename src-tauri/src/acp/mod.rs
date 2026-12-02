@@ -15,6 +15,7 @@
 
 pub mod estimate;
 pub mod launcher;
+pub mod profiles;
 pub mod prompt;
 pub mod rpc;
 
@@ -65,6 +66,10 @@ pub struct ImportRequest {
     #[serde(default)]
     #[ts(optional, as = "Option<Vec<ExistingTable>>")]
     pub existing_tables: Vec<ExistingTable>,
+    /// 쓸 Claude Code 계정 ([`profiles::list`]의 id). 없으면 앱이 받은 환경 그대로 실행한다
+    #[serde(default)]
+    #[ts(optional)]
+    pub profile: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, TS)]
@@ -710,6 +715,7 @@ mod tests {
             path_env,
             env: vec![("FAKE_ACP_MODE".to_string(), mode.to_string())],
             label: format!("fake-agent ({mode})"),
+            config_dir: launcher::ConfigDir::Inherit,
         })
     }
 
@@ -745,6 +751,7 @@ mod tests {
             text: "CREATE TABLE team (id INT PRIMARY KEY);".to_string(),
             source_name: Some("league.sql".to_string()),
             existing_tables: Vec::new(),
+            profile: None,
         }
     }
 
@@ -839,6 +846,7 @@ mod tests {
                     .to_string(),
             source_name: None,
             existing_tables: Vec::new(),
+            profile: None,
         };
         let mut events = Vec::new();
         let outcome = run_import(

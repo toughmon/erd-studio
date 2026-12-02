@@ -362,10 +362,23 @@ pub async fn acp_import(
     let guard = state.begin()?;
     tauri::async_runtime::spawn_blocking(move || {
         // 진단용 로그는 단계와 오류만 남긴다 (원문·결과 내용은 남기지 않는다)
-        let launcher = acp::launcher::resolve().map_err(|e| {
+        let mut launcher = acp::launcher::resolve().map_err(|e| {
             eprintln!("[acp] 실행 방법을 찾지 못함: {e}");
             AppError::AgentUnavailable(e)
         })?;
+        if let Some(id) = &request.profile {
+            launcher.config_dir = match acp::profiles::config_dir_for(id) {
+                Some(None) => acp::launcher::ConfigDir::Default,
+                Some(Some(dir)) => acp::launcher::ConfigDir::Dir(dir),
+                None => {
+                    return Err(AppError::Agent(
+                        "선택한 Claude Code 계정을 찾지 못했습니다. 계정 목록을 다시 확인하세요"
+                            .to_string(),
+                    ));
+                }
+            };
+            eprintln!("[acp] 계정: {id}");
+        }
         eprintln!(
             "[acp] 가져오기 시작: {:?}, {}바이트, {}",
             request.kind,
@@ -409,6 +422,19 @@ pub async fn acp_import(
     })
     .await
     .map_err(|e| AppError::Agent(e.to_string()))?
+}
+
+/// 가져오기에 쓸 수 있는 Claude Code 계정(설정 폴더) 목록. 첫 항목은 기본 설정이다
+#[tauri::command]
+pub async fn acp_profiles() -> Vec<acp::profiles::AgentProfile> {
+    tauri::async_runtime::spawn_blocking(|| {
+        acp::profiles::list()
+            .into_iter()
+            .map(|found| found.profile)
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// 진행 중인 가져오기를 취소한다. 취소할 것이 있었으면 `true`
