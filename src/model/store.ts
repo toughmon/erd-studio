@@ -5,7 +5,7 @@ import type { Position } from "../bindings/Position";
 import type { SourceKind } from "../bindings/SourceKind";
 import { sameName } from "./barker";
 import * as edit from "./edit";
-import { withLayout } from "./layout";
+import { autoLayout, canvasAspect, withLayout } from "./layout";
 
 export function createEmptyDocument(): ErdDocument {
   return {
@@ -56,6 +56,8 @@ type DiagramState = {
   draftPending: boolean;
   /** 문서를 새로 열 때마다 1씩 늘어난다 (캔버스 화면 맞춤에 쓴다) */
   documentVersion: number;
+  /** 자동 정렬처럼 배치가 통째로 바뀌었을 때 1씩 늘어난다 (캔버스가 그려진 뒤 화면을 맞춘다) */
+  fitRequest: number;
   selection: Selection;
   notice: Notice | null;
   confirm: Confirm | null;
@@ -92,6 +94,11 @@ type DiagramState = {
   /** 물리명 변경. 관계·좌표도 함께 바꾼다. 실패하면 이유를 돌려준다 */
   renameTable: (from: string, to: string) => string | null;
   moveTable: (name: string, position: Position) => void;
+  /**
+   * 모든 테이블을 다시 자동 배치한다. `aspect`는 캔버스의 너비/높이.
+   * 직접 옮긴 관계선 경로는 새 배치와 맞지 않으므로 지운다
+   */
+  arrange: (aspect: number) => void;
   deleteTable: (name: string) => void;
 
   addColumn: (table: string) => number | null;
@@ -213,6 +220,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     savedDocument: null,
     draftPending: false,
     documentVersion: 0,
+    fitRequest: 0,
     notice: null,
     confirm: null,
     importKind: null,
@@ -237,7 +245,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
 
     loadDocument: (doc, fileName, handle = null) =>
       set((s) => {
-        const document = withLayout(doc);
+        const document = withLayout(doc, canvasAspect());
         return {
           ...freshDocumentState,
           screen: "editor",
@@ -331,6 +339,35 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
             : selection,
       });
       return null;
+    },
+
+    arrange: (aspect) => {
+      const doc = get().document;
+      if (doc.tables.length === 0) return;
+      const routed = doc.relationships.filter((r) => r.route).length;
+      commit({
+        ...doc,
+        layout: autoLayout(doc, aspect),
+        relationships: routed
+          ? doc.relationships.map((r) => {
+              if (!r.route) return r;
+              const next = { ...r };
+              delete next.route;
+              return next;
+            })
+          : doc.relationships,
+      });
+      set((s) => ({
+        fitRequest: s.fitRequest + 1,
+        notice: {
+          tone: "info",
+          title: `테이블 ${doc.tables.length}개를 다시 배치했습니다`,
+          lines: [
+            ...(routed > 0 ? [`직접 옮긴 관계선 ${routed}개는 자동 경로로 돌렸습니다`] : []),
+            "되돌리려면 ⌘Z / Ctrl+Z",
+          ],
+        },
+      }));
     },
 
     // 키보드로 여러 번 옮기면 되돌리기 한 번으로 묶는다

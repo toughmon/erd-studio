@@ -4,6 +4,7 @@ import {
   FileText,
   FolderOpen,
   Import,
+  LayoutGrid,
   MousePointer2,
   Redo2,
   Save,
@@ -16,6 +17,7 @@ import {
 import type { ReactNode } from "react";
 import type { NameMode } from "../bindings/NameMode";
 import { AppLogo } from "../components/AppLogo";
+import { canvasAspect } from "../model/layout";
 import { nameModeOf, useDiagramStore } from "../model/store";
 import { commitPendingInput, modKey, openFile, openImport, saveFile, useAddTable } from "./actions";
 
@@ -33,6 +35,8 @@ export function TopBar() {
   const redo = useDiagramStore((s) => s.redo);
   const setNameMode = useDiagramStore((s) => s.setNameMode);
   const openExport = useDiagramStore((s) => s.openExport);
+  const arrange = useDiagramStore((s) => s.arrange);
+  const hasTables = document.tables.length > 0;
   const addTable = useAddTable();
   const { fitView } = useReactFlow();
   const nameMode = nameModeOf(document);
@@ -91,6 +95,16 @@ export function TopBar() {
 
       <div className="ml-auto flex items-center gap-2">
         <NameModeToggle value={nameMode} onChange={setNameMode} />
+        <SecondaryButton
+          icon={<LayoutGrid size={14} />}
+          label="자동 정렬"
+          title="관계를 따라 테이블을 다시 배치하고 화면에 맞춥니다 (되돌리기 가능)"
+          disabled={!hasTables}
+          onClick={() => {
+            commitPendingInput();
+            arrange(canvasAspect()); // 캔버스가 새 위치를 그린 뒤 화면을 맞춘다
+          }}
+        />
         <SecondaryButton
           icon={<Scan size={14} />}
           label="화면 맞춤"
@@ -186,11 +200,13 @@ function SecondaryButton({
   icon,
   label,
   title,
+  disabled,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
   title?: string;
+  disabled?: boolean;
   onClick: () => void;
 }) {
   return (
@@ -198,7 +214,8 @@ function SecondaryButton({
       type="button"
       onClick={onClick}
       title={title}
-      className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-[12px] text-ink hover:bg-hover"
+      disabled={disabled}
+      className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2 text-[12px] text-ink hover:bg-hover disabled:cursor-not-allowed disabled:opacity-50"
     >
       {icon}
       {label}

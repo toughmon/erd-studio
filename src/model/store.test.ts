@@ -79,6 +79,20 @@ describe("diagram store", () => {
     expect(state().document.layout!.member).toEqual(start);
   });
 
+  it("자동 정렬은 모든 테이블을 다시 놓고, 직접 옮긴 관계선 경로를 지우며 되돌릴 수 있다", () => {
+    state().loadDocument(sampleDoc, null);
+    state().setRelationshipRoute(0, { x: 999 });
+    const before = state().document;
+    state().arrange(16 / 9);
+    const { document } = state();
+    expect(Object.keys(document.layout ?? {})).toHaveLength(7);
+    expect(document.relationships.every((r) => !r.route)).toBe(true);
+    expect(state().notice?.lines?.[0]).toContain("관계선 1개");
+    state().undo();
+    expect(state().document.layout).toBe(before.layout);
+    expect(state().document.relationships[0]!.route).toEqual({ x: 999 });
+  });
+
   it("물리명을 바꾸면 관계와 좌표도 따라 바뀐다", () => {
     state().loadDocument(sampleDoc, null);
     state().select({ kind: "table", name: "orders" });

@@ -15,7 +15,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Grid3x3, Maximize, Minus, Plus, Waypoints, X } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import { TINT_HEX } from "../lib/tints";
@@ -163,6 +163,8 @@ export function Canvas() {
   const pickForRelationship = useDiagramStore((s) => s.pickForRelationship);
   const connect = useDiagramStore((s) => s.connect);
   const showNotice = useDiagramStore((s) => s.showNotice);
+  const fitRequest = useDiagramStore((s) => s.fitRequest);
+  const { fitView } = useReactFlow();
   const nameMode = nameModeOf(document);
   const connectMode = tool === "relationship";
   const [snap, setSnap] = useState(true);
@@ -258,6 +260,13 @@ export function Canvas() {
     edges = buildEdges(edgeBases, nodes, edgeState.edges);
     setEdgeState({ bases: edgeBases, nodes, edges });
   }
+
+  // 자동 정렬 뒤: React Flow가 새 위치를 반영한 다음 프레임에 화면을 맞춘다
+  useEffect(() => {
+    if (fitRequest === 0) return;
+    const id = requestAnimationFrame(() => void fitView({ padding: 0.06, duration: 300 }));
+    return () => cancelAnimationFrame(id);
+  }, [fitRequest, fitView]);
 
   const isEmpty = document.tables.length === 0;
 
