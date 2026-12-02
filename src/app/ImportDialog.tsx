@@ -21,6 +21,7 @@ import {
   pickImportFile,
   toAppError,
 } from "../lib/ipc";
+import { useFocusTrap } from "../components/useFocusTrap";
 import { useDiagramStore } from "../model/store";
 import {
   applyProgress,
@@ -63,6 +64,8 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
   const [status, setStatus] = useState<AcpStatus | null | "loading">("loading");
   const [phase, setPhase] = useState<Phase>({ kind: "edit" });
   const textRef = useRef<HTMLTextAreaElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(boxRef);
 
   useEffect(() => {
     let alive = true;
@@ -123,7 +126,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
       startedAt,
     });
     try {
-      const document = await importWithAgent(
+      const { document, missingTables, expectedTables } = await importWithAgent(
         { kind, text: source.text, sourceName: source.fileName ?? undefined },
         (progress) => {
           const now = Date.now();
@@ -136,11 +139,34 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
       );
       loadDocument(document, null);
       closeImport();
-      showNotice({
-        tone: "info",
-        title: `테이블 ${document.tables.length}개, 관계 ${document.relationships.length}개를 가져왔습니다`,
-        lines: ["Claude Code가 만든 결과입니다. 내용을 확인한 뒤 사용하세요."],
-      });
+      const summary = `테이블 ${document.tables.length}개, 관계 ${document.relationships.length}개를 가져왔습니다`;
+      const short =
+        missingTables.length === 0 &&
+        expectedTables !== null &&
+        kind === "json" &&
+        document.tables.length < expectedTables;
+      if (missingTables.length > 0) {
+        showNotice({
+          tone: "error",
+          title: `${summary} — 원문의 테이블 ${missingTables.length}개가 빠졌습니다`,
+          lines: [
+            `빠진 테이블: ${missingTables.slice(0, 20).join(", ")}${missingTables.length > 20 ? " 외" : ""}`,
+            "다시 가져오거나, 빠진 테이블만 따로 가져와 확인하세요.",
+          ],
+        });
+      } else if (short) {
+        showNotice({
+          tone: "error",
+          title: `${summary} — 원문에서 테이블로 보이는 것은 ${expectedTables}개입니다`,
+          lines: ["빠진 테이블이 없는지 확인하세요."],
+        });
+      } else {
+        showNotice({
+          tone: "info",
+          title: summary,
+          lines: ["Claude Code가 만든 결과입니다. 내용을 확인한 뒤 사용하세요."],
+        });
+      }
     } catch (e) {
       const error = toAppError(e);
       setPhase(error.code === "cancelled" ? { kind: "edit" } : { kind: "error", error });
@@ -150,6 +176,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6">
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="import-title"

@@ -23,20 +23,25 @@ export function attributeMarker(column: Column): AttributeMarker {
   return isNotNull(column) ? "*" : "o";
 }
 
-/** 관계 양 끝의 선택성. 값이 없으면 from은 FK 컬럼의 NOT NULL 여부로, to는 optional로 정한다 */
+/**
+ * 관계 양 끝의 선택성. 자식 쪽(from)은 바커 규칙대로 항상 FK 컬럼의 NOT NULL 여부를 따른다
+ * (저장된 값이 컬럼과 어긋나도 컬럼이 기준). 부모 쪽(to)은 저장된 값, 없으면 optional
+ */
 export function resolveOptionality(
   doc: ErdDocument,
   rel: Relationship,
 ): { from: Participation; to: Participation } {
-  if (rel.optionality) return rel.optionality;
   const child = findTable(doc, rel.from.table);
-  const allNotNull =
-    !!child &&
-    rel.from.columns.every((name) => {
-      const col = child.columns.find((c) => sameName(c.name, name));
-      return !!col && isNotNull(col);
-    });
-  return { from: allNotNull ? "mandatory" : "optional", to: "optional" };
+  const columns = rel.from.columns.map((name) =>
+    child?.columns.find((c) => sameName(c.name, name)),
+  );
+  const from: Participation =
+    child && columns.every((c) => c)
+      ? columns.every((c) => isNotNull(c!))
+        ? "mandatory"
+        : "optional"
+      : (rel.optionality?.from ?? "optional");
+  return { from, to: rel.optionality?.to ?? "optional" };
 }
 
 /** 이 테이블에서 FK로 쓰이는 컬럼 → 참조 대상 ("orders.order_id") */

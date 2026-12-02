@@ -7,6 +7,7 @@ import type { AcpProgress } from "../bindings/AcpProgress";
 import type { AcpStatus } from "../bindings/AcpStatus";
 import type { AppInfo } from "../bindings/AppInfo";
 import type { ErdDocument } from "../bindings/ErdDocument";
+import type { ImportOutcome } from "../bindings/ImportOutcome";
 import type { ImportRequest } from "../bindings/ImportRequest";
 import type { OpenedDocument } from "../bindings/OpenedDocument";
 import type { PickedSource } from "../bindings/PickedSource";
@@ -90,15 +91,16 @@ export async function getAcpStatus(): Promise<AcpStatus | null> {
 
 /**
  * SQL·JSON 원문을 Claude Code로 ERD 문서로 바꾼다.
- * 결과는 Rust에서 검증을 통과한 문서다. 진행 상황은 onProgress로 받는다.
+ * 결과 문서는 Rust에서 검증을 통과한 것이고, 원문에서 빠진 테이블이 있으면 함께 온다.
+ * 진행 상황은 onProgress로 받는다.
  */
 export function importWithAgent(
   request: ImportRequest,
   onProgress: (progress: AcpProgress) => void,
-): Promise<ErdDocument> {
+): Promise<ImportOutcome> {
   const channel = new Channel<AcpProgress>();
   channel.onmessage = onProgress;
-  return call<ErdDocument>("acp_import", { request, onProgress: channel });
+  return call<ImportOutcome>("acp_import", { request, onProgress: channel });
 }
 
 /** 저장 안 된 변경이 있는지 Rust에 알린다. 있으면 창을 닫을 때 확인을 받는다 */

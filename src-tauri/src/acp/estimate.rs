@@ -16,6 +16,53 @@ pub fn expected_tables(kind: SourceKind, text: &str) -> Option<u32> {
     (count > 0).then_some(count)
 }
 
+/// 원문의 `CREATE TABLE` 테이블 이름 (중복 제거, 나온 순서). 결과에서 빠진 테이블을 찾는 데 쓴다.
+/// 따옴표·백틱과 스키마 접두어(`db.`)는 뗀다
+pub fn sql_table_names(sql: &str) -> Vec<String> {
+    let cleaned = strip_sql_comments(sql);
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    let mut names: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        if !words[i].eq_ignore_ascii_case("create") {
+            i += 1;
+            continue;
+        }
+        let mut j = i + 1;
+        if words
+            .get(j)
+            .is_some_and(|w| w.eq_ignore_ascii_case("temporary"))
+        {
+            j += 1;
+        }
+        let Some(table_word) = words.get(j) else {
+            break;
+        };
+        // "TABLE" 뒤에 이름이 바로 붙은 경우("TABLE`member`")는 드물어 다루지 않는다
+        if !table_word.eq_ignore_ascii_case("table") {
+            i += 1;
+            continue;
+        }
+        j += 1;
+        if words.get(j).is_some_and(|w| w.eq_ignore_ascii_case("if")) {
+            j += 3; // IF NOT EXISTS
+        }
+        if let Some(raw) = words.get(j) {
+            let raw = raw.split('(').next().unwrap_or("");
+            let name = raw
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .trim_matches(|c| c == '`' || c == '"' || c == '\'' || c == ';');
+            if !name.is_empty() && !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                names.push(name.to_string());
+            }
+        }
+        i = j + 1;
+    }
+    names
+}
+
 /// `CREATE [TEMPORARY] TABLE` 문 수. 주석 안의 것은 세지 않는다
 fn count_create_tables(sql: &str) -> u32 {
     let cleaned = strip_sql_comments(sql).to_lowercase();
@@ -94,6 +141,20 @@ pub fn emitted_tables(reply: &str) -> u32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn extracts_table_names_from_create_statements() {
+        let sql = "-- CREATE TABLE ignored (id INT);\n\
+            CREATE TABLE `member` (id INT);\n\
+            create table if not exists shop.`orders`(id INT);\n\
+            CREATE TEMPORARY TABLE tmp_x (id INT);\n\
+            /* CREATE TABLE hidden (id INT) */\n\
+            CREATE TABLE Member (id INT);";
+        assert_eq!(
+            super::sql_table_names(sql),
+            vec!["member", "orders", "tmp_x"]
+        );
+    }
+
     use super::*;
 
     #[test]

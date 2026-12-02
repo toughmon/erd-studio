@@ -110,19 +110,39 @@ fn boundary_with_seed(text: &str, seed: u128) -> String {
     }
 }
 
-/// 답에서 JSON 부분을 꺼낸다: 마지막 ```json 블록 → 첫 `{`부터 마지막 `}`까지
+/// 답에서 JSON 부분을 꺼낸다: 마지막 ```json 블록 → 첫 `{`부터 마지막 `}`까지.
+/// 블록의 끝은 닫는 ``` 를 찾지 않고 JSON을 실제로 읽어서 정한다
+/// (설명 문자열 안에 ``` 나 ```json 이 들어 있어도 잘리지 않게)
 pub fn extract_json(text: &str) -> Option<&str> {
-    if let Some(start) = text.rfind("```json") {
-        let body = &text[start + "```json".len()..];
-        let end = body.find("```").unwrap_or(body.len());
-        let json = body[..end].trim();
-        if !json.is_empty() {
-            return Some(json);
+    const FENCE: &str = "```json";
+    let mut found: Option<(usize, usize)> = None;
+    for (pos, _) in text.match_indices(FENCE) {
+        // 앞에서 읽은 JSON 값 안에 들어 있는 ```json 은 건너뛴다
+        if found.is_some_and(|(_, end)| pos < end) {
+            continue;
         }
+        if let Some(span) = json_value_at(text, pos + FENCE.len()) {
+            found = Some(span);
+        }
+    }
+    if let Some((start, end)) = found {
+        return Some(&text[start..end]);
     }
     let start = text.find('{')?;
     let end = text.rfind('}')?;
     (end > start).then(|| &text[start..=end])
+}
+
+/// `from` 위치(공백은 건너뜀)에서 시작하는 JSON 값 하나의 범위
+fn json_value_at(text: &str, from: usize) -> Option<(usize, usize)> {
+    let rest = &text[from..];
+    let start = from + (rest.len() - rest.trim_start().len());
+    let mut stream =
+        serde_json::Deserializer::from_str(&text[start..]).into_iter::<serde::de::IgnoredAny>();
+    match stream.next() {
+        Some(Ok(_)) => Some((start, start + stream.byte_offset())),
+        _ => None,
+    }
 }
 
 pub fn parse_document(text: &str) -> Result<ErdDocument, String> {
@@ -189,6 +209,13 @@ mod tests {
         );
         assert_eq!(extract_json("```json{\"d\":4}```"), Some("{\"d\":4}"));
         assert_eq!(extract_json("no json"), None);
+
+        // 설명 문자열 안의 ``` 와 ```json 에서 자르지 않는다
+        let tricky = "```json\n{\"comment\":\"see ```json {\\\"x\\\":1}``` here\"}\n```";
+        assert_eq!(
+            extract_json(tricky),
+            Some("{\"comment\":\"see ```json {\\\"x\\\":1}``` here\"}")
+        );
     }
 
     #[test]

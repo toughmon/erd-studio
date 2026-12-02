@@ -2,6 +2,7 @@ import { Copy, Download, FileCode, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { exportSql, toAppError } from "../lib/ipc";
 import { ddlFileName, toMySqlDdl } from "../model/ddl";
+import { useFocusTrap } from "../components/useFocusTrap";
 import { useDiagramStore } from "../model/store";
 
 /** 지금 문서를 MySQL DDL로 미리 보고, 복사하거나 .sql 파일로 저장하는 창 */
@@ -13,6 +14,8 @@ export function ExportDialog() {
   const ddl = useMemo(() => toMySqlDdl(document), [document]);
   const [busy, setBusy] = useState(false);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(boxRef);
 
   useEffect(() => {
     closeRef.current?.focus();
@@ -53,6 +56,7 @@ export function ExportDialog() {
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40 p-6">
       <div
+        ref={boxRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="export-title"

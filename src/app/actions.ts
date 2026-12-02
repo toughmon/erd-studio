@@ -80,10 +80,8 @@ export async function saveFile(saveAs = false): Promise<void> {
   try {
     const saved = await saveDocument(document, fileHandle, saveAs);
     if (!saved) return;
-    // 저장하는 동안 바뀐 내용이 있으면 "변경됨" 표시를 유지한다
-    const changedMeanwhile = useDiagramStore.getState().document !== document;
-    markSaved(saved.fileName, saved.handle);
-    if (changedMeanwhile) useDiagramStore.setState({ dirty: true });
+    // 저장한 문서를 기준으로 삼는다 (저장하는 동안 바뀐 내용이 있으면 "변경됨"이 유지된다)
+    markSaved(saved.fileName, saved.handle, document);
     showNotice({ tone: "info", title: `저장했습니다: ${saved.fileName}` });
   } catch (e) {
     showError(e);

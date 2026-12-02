@@ -35,6 +35,50 @@ describe("diagram store", () => {
     expect(fileName).toBe("sample-shop.erd.json");
   });
 
+  it("되돌리기로 관계 순서가 바뀌어도 같은 관계를 계속 가리킨다", () => {
+    state().loadDocument(sampleDoc, null);
+    const rels = state().document.relationships;
+    state().deleteRelationship(0);
+    state().select({ kind: "relationship", index: 1 }); // 원래 2번 관계
+    const selected = state().document.relationships[1];
+    state().undo();
+    expect(state().selection).toEqual({ kind: "relationship", index: 2 });
+    expect(state().document.relationships[2]).toBe(selected);
+    expect(selected).toBe(rels[2]);
+    state().redo();
+    expect(state().selection).toEqual({ kind: "relationship", index: 1 });
+  });
+
+  it("관계를 지우는 다른 편집 뒤에도 선택한 관계를 따라간다", () => {
+    state().loadDocument(sampleDoc, null);
+    const last = state().document.relationships.length - 1;
+    const target = state().document.relationships[last]!;
+    state().select({ kind: "relationship", index: last });
+    state().deleteRelationship(0);
+    const sel = state().selection;
+    expect(sel?.kind === "relationship" && state().document.relationships[sel.index]).toBe(target);
+  });
+
+  it("테이블을 지우면 안내를 띄우고, 관계 도구에서 고른 부모도 비운다", () => {
+    state().loadDocument(sampleDoc, null);
+    state().setTool("relationship");
+    state().pickForRelationship("member");
+    expect(state().pendingParent).toBe("member");
+    state().deleteTable("member");
+    expect(state().pendingParent).toBeNull();
+    expect(state().notice?.title).toBe("member 테이블을 지웠습니다");
+    expect(state().notice?.lines?.some((l) => l.includes("orders.member_id"))).toBe(true);
+  });
+
+  it("같은 테이블을 연달아 옮기면 되돌리기 한 번으로 돌아간다", () => {
+    state().loadDocument(sampleDoc, null);
+    const start = state().document.layout!.member!;
+    state().moveTable("member", { x: start.x + 16, y: start.y });
+    state().moveTable("member", { x: start.x + 32, y: start.y });
+    state().undo();
+    expect(state().document.layout!.member).toEqual(start);
+  });
+
   it("물리명을 바꾸면 관계와 좌표도 따라 바뀐다", () => {
     state().loadDocument(sampleDoc, null);
     state().select({ kind: "table", name: "orders" });
@@ -143,6 +187,24 @@ describe("되돌리기와 저장 상태", () => {
     expect(state().past).toHaveLength(0);
     state().loadDocument(sampleDoc, null);
     expect(state()).toMatchObject({ dirty: true, fileHandle: null });
+  });
+
+  it("되돌리기로 저장한 상태에 돌아오면 다시 저장됨으로 본다", () => {
+    state().loadDocument(sampleDoc, "sample.erd.json", 4);
+    state().addTable({ x: 0, y: 0 });
+    expect(state().dirty).toBe(true);
+    state().undo();
+    expect(state().dirty).toBe(false);
+    state().redo();
+    expect(state().dirty).toBe(true);
+
+    // 저장하는 동안 바뀌었으면 저장 뒤에도 변경됨
+    const saving = state().document;
+    state().addTable({ x: 400, y: 0 });
+    state().markSaved("sample.erd.json", 4, saving);
+    expect(state().dirty).toBe(true);
+    state().undo();
+    expect(state().dirty).toBe(false);
   });
 
   it("선택한 관계를 Delete로 지운다", () => {

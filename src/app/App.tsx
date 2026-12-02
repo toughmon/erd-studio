@@ -106,6 +106,8 @@ function useGlobalShortcuts() {
       }
       if (editing || !inEditor) return;
       if (e.key === "Delete" || e.key === "Backspace") {
+        // 패널의 버튼·토글에 포커스가 있을 때는 지우지 않는다 (캔버스나 빈 곳에서만)
+        if (!isCanvasTarget(e.target)) return;
         if (state.selection) {
           e.preventDefault();
           state.deleteSelection();
@@ -118,4 +120,11 @@ function useGlobalShortcuts() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+}
+
+/** 캔버스 안이거나 포커스가 아무 데도 없을 때 누른 키인지 */
+function isCanvasTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return true;
+  if (target === document.body || target === document.documentElement) return true;
+  return target.closest(".react-flow") !== null;
 }

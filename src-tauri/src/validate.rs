@@ -13,6 +13,11 @@ use crate::model::{ErdDocument, Table};
 pub const SUPPORTED_VERSION: u32 = 1;
 pub const MAX_TABLES: usize = 5_000;
 pub const MAX_COLUMNS_PER_TABLE: usize = 1_000;
+pub const MAX_RELATIONSHIPS: usize = 50_000;
+/// 이름(테이블·컬럼·인덱스) 길이 상한 (글자 수). MySQL은 64자지만 다른 DB에서 온 이름도 받는다
+pub const MAX_NAME_CHARS: usize = 255;
+/// 논리명·설명·타입·기본값 길이 상한 (글자 수)
+pub const MAX_TEXT_CHARS: usize = 16_384;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
@@ -53,6 +58,17 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
         return issues;
     }
 
+    if doc.relationships.len() > MAX_RELATIONSHIPS {
+        issues.push(issue(
+            "$.relationships",
+            format!(
+                "관계가 너무 많습니다: {}개 (최대 {MAX_RELATIONSHIPS}개)",
+                doc.relationships.len()
+            ),
+        ));
+        return issues;
+    }
+
     let mut table_names = HashSet::new();
     for (ti, table) in doc.tables.iter().enumerate() {
         let tpath = format!("$.tables[{ti}]");
@@ -84,6 +100,12 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
             if end.columns.is_empty() {
                 issues.push(issue(format!("{epath}.columns"), "컬럼이 비어 있습니다"));
             }
+            if let Some(dup) = first_duplicate(&end.columns) {
+                issues.push(issue(
+                    format!("{epath}.columns"),
+                    format!("같은 컬럼이 두 번 들어 있습니다: {dup}"),
+                ));
+            }
             for (ci, col) in end.columns.iter().enumerate() {
                 if !has_column(table, col) {
                     issues.push(issue(
@@ -108,7 +130,43 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
     issues
 }
 
+/// 대소문자를 무시하고 처음으로 겹치는 이름
+fn first_duplicate(names: &[String]) -> Option<&str> {
+    let mut seen = HashSet::new();
+    names
+        .iter()
+        .find(|n| !seen.insert(n.to_lowercase()))
+        .map(String::as_str)
+}
+
+fn check_len(value: Option<&str>, max: usize, path: String, issues: &mut Vec<ValidationIssue>) {
+    if let Some(value) = value {
+        let len = value.chars().count();
+        if len > max {
+            issues.push(issue(path, format!("너무 깁니다: {len}자 (최대 {max}자)")));
+        }
+    }
+}
+
 fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>) {
+    check_len(
+        Some(&table.name),
+        MAX_NAME_CHARS,
+        format!("{tpath}.name"),
+        issues,
+    );
+    check_len(
+        table.logical_name.as_deref(),
+        MAX_TEXT_CHARS,
+        format!("{tpath}.logicalName"),
+        issues,
+    );
+    check_len(
+        table.comment.as_deref(),
+        MAX_TEXT_CHARS,
+        format!("{tpath}.comment"),
+        issues,
+    );
     if table.columns.len() > MAX_COLUMNS_PER_TABLE {
         issues.push(issue(
             format!("{tpath}.columns"),
@@ -133,8 +191,50 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
         if col.data_type.trim().is_empty() {
             issues.push(issue(format!("{cpath}.type"), "값이 비어 있습니다"));
         }
+        check_len(
+            Some(&col.name),
+            MAX_NAME_CHARS,
+            format!("{cpath}.name"),
+            issues,
+        );
+        for (field, value) in [
+            ("type", Some(col.data_type.as_str())),
+            ("logicalName", col.logical_name.as_deref()),
+            ("comment", col.comment.as_deref()),
+            ("default", col.default.as_deref()),
+        ] {
+            check_len(value, MAX_TEXT_CHARS, format!("{cpath}.{field}"), issues);
+        }
     }
+    let mut index_names = HashSet::new();
     for (ii, index) in table.indexes.iter().enumerate() {
+        let ipath = format!("{tpath}.indexes[{ii}]");
+        if index.name.trim().is_empty() {
+            issues.push(issue(
+                format!("{ipath}.name"),
+                "인덱스 이름이 비어 있습니다",
+            ));
+        } else if !index_names.insert(index.name.to_lowercase()) {
+            issues.push(issue(
+                format!("{ipath}.name"),
+                format!("인덱스 이름이 중복됩니다: {}", index.name),
+            ));
+        }
+        check_len(
+            Some(&index.name),
+            MAX_NAME_CHARS,
+            format!("{ipath}.name"),
+            issues,
+        );
+        if index.columns.is_empty() {
+            issues.push(issue(format!("{ipath}.columns"), "컬럼이 비어 있습니다"));
+        }
+        if let Some(dup) = first_duplicate(&index.columns) {
+            issues.push(issue(
+                format!("{ipath}.columns"),
+                format!("같은 컬럼이 두 번 들어 있습니다: {dup}"),
+            ));
+        }
         for (ci, col) in index.columns.iter().enumerate() {
             if !has_column(table, col) {
                 issues.push(issue(
@@ -165,6 +265,40 @@ fn find_column<'a>(table: &'a Table, name: &str) -> Option<&'a str> {
 
 fn has_column(table: &Table, name: &str) -> bool {
     find_column(table, name).is_some()
+}
+
+/// 검증을 통과한 외부 문서를 화면에 넣기 전에 다듬는다.
+/// - 참조 이름을 정의된 이름으로 맞춘다 ([`canonicalize_names`])
+/// - PK 컬럼은 NOT NULL로 본다
+/// - 관계선 끝점 위치는 0~1 범위로, 숫자가 아니면 지운다
+pub fn normalize(doc: &mut ErdDocument) {
+    canonicalize_names(doc);
+    for column in doc.tables.iter_mut().flat_map(|t| t.columns.iter_mut()) {
+        if column.pk {
+            column.nullable = false;
+        }
+    }
+    for route in doc
+        .relationships
+        .iter_mut()
+        .filter_map(|r| r.route.as_mut())
+    {
+        for anchor in [&mut route.from, &mut route.to] {
+            if let Some(a) = anchor {
+                if a.offset.is_finite() {
+                    a.offset = a.offset.clamp(0.0, 1.0);
+                } else {
+                    *anchor = None;
+                }
+            }
+        }
+        if route.x.is_some_and(|x| !x.is_finite()) {
+            route.x = None;
+        }
+        if route.y.is_some_and(|y| !y.is_finite()) {
+            route.y = None;
+        }
+    }
 }
 
 /// 관계·인덱스·좌표가 가리키는 이름을 실제 정의된 이름으로 맞춘다.
@@ -285,6 +419,67 @@ mod tests {
         assert_eq!(doc.relationships[0].to.columns[0], parent_col);
         assert_eq!(doc.layout.get(&parent), Some(&position));
         assert!(!doc.layout.contains_key(&parent.to_uppercase()));
+    }
+
+    #[test]
+    fn reports_broken_indexes_and_duplicate_columns() {
+        let mut doc = sample();
+        let mut index = crate::model::Index {
+            name: " ".into(),
+            columns: vec![],
+            unique: false,
+        };
+        doc.tables[0].indexes.push(index.clone());
+        index.name = "ix_a".into();
+        index.columns = vec!["email".into(), "EMAIL".into()];
+        doc.tables[0].indexes.push(index.clone());
+        doc.tables[0].indexes.push(index);
+        doc.relationships[0].from.columns = vec!["member_id".into(), "member_id".into()];
+        doc.relationships[0].to.columns = vec!["member_id".into(), "member_id".into()];
+        let found = paths(&validate(&doc))
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        for expected in [
+            "$.tables[0].indexes[0].name",
+            "$.tables[0].indexes[0].columns",
+            "$.tables[0].indexes[1].columns",
+            "$.tables[0].indexes[2].name",
+            "$.relationships[0].from.columns",
+        ] {
+            assert!(
+                found.iter().any(|p| p == expected),
+                "{expected} in {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reports_overlong_text() {
+        let mut doc = sample();
+        doc.tables[0].comment = Some("가".repeat(MAX_TEXT_CHARS + 1));
+        assert_eq!(paths(&validate(&doc)), vec!["$.tables[0].comment"]);
+    }
+
+    #[test]
+    fn normalize_makes_pk_not_null_and_clamps_anchors() {
+        let mut doc = sample();
+        doc.tables[0].columns[0].nullable = true;
+        doc.relationships[0].route = Some(crate::model::EdgeRoute {
+            x: Some(f64::NAN),
+            y: Some(3.0),
+            from: Some(crate::model::EdgeAnchor {
+                side: crate::model::AnchorSide::Left,
+                offset: 7.0,
+            }),
+            to: None,
+        });
+        normalize(&mut doc);
+        assert!(!doc.tables[0].columns[0].nullable);
+        let route = doc.relationships[0].route.as_ref().unwrap();
+        assert_eq!(route.x, None);
+        assert_eq!(route.y, Some(3.0));
+        assert_eq!(route.from.as_ref().unwrap().offset, 1.0);
     }
 
     #[test]

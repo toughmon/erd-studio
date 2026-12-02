@@ -139,6 +139,8 @@ fn login_shell_path() -> Option<OsString> {
     let shell = std::env::var_os("SHELL")
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| OsString::from("/bin/zsh"));
+    use std::os::unix::process::CommandExt;
+
     let mut child = Command::new(shell)
         .args([
             "-i",
@@ -149,30 +151,34 @@ fn login_shell_path() -> Option<OsString> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
+        // 셸 설정이 띄운 백그라운드 프로세스까지 한 번에 정리하려고 별도 그룹으로 띄운다
+        .process_group(0)
         .spawn()
         .ok()?;
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut out = String::new();
         let _ = stdout.read_to_string(&mut out);
-        out
+        let _ = tx.send(out);
     });
 
+    // 셸 설정이 띄운 프로세스가 출력 파이프를 물고 있으면 셸이 끝나도 EOF가 안 온다.
+    // 그래서 읽기도 같은 마감 시간 안에서만 기다린다
     let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
+    let out = loop {
+        if let Ok(out) = rx.try_recv() {
+            break Some(out);
         }
-    }
-    let out = reader.join().ok()?;
+        if Instant::now() >= deadline {
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    super::rpc::kill_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+    let out = out?;
     out.lines()
         .find_map(|line| line.strip_prefix(MARKER))
         .map(|p| OsString::from(p.trim()))

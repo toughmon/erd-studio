@@ -19,7 +19,7 @@ import { useCallback, useMemo, useState } from "react";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import { TINT_HEX } from "../lib/tints";
-import { findTable, foreignKeyTargets, resolveOptionality, sameName } from "../model/barker";
+import { findTable, resolveOptionality, sameName } from "../model/barker";
 import { NODE_WIDTH } from "../model/layout";
 import type { RelationKind } from "../model/edit";
 import { nameModeOf, type Selection, useDiagramStore } from "../model/store";
@@ -37,28 +37,62 @@ type NodeContext = {
   pendingParent: string | null;
 };
 
+/** 테이블(소문자 이름) → 그 테이블의 FK 컬럼(소문자) 집합. 관계를 한 번만 훑는다 */
+function foreignKeysByTable(doc: ErdDocument): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  for (const rel of doc.relationships) {
+    const key = rel.from.table.toLowerCase();
+    const set = map.get(key) ?? new Set<string>();
+    for (const col of rel.from.columns) set.add(col.toLowerCase());
+    map.set(key, set);
+  }
+  return map;
+}
+
+const EMPTY_SET: ReadonlySet<string> = new Set();
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
+
+/**
+ * 문서 → 캔버스 카드. 바뀌지 않은 카드는 이전 객체를 그대로 써서
+ * 카드 하나만 고쳐도 나머지 카드가 다시 그려지지 않게 한다
+ */
 function buildNodes(
   doc: ErdDocument,
   { selection, nameMode, connectMode, pendingParent }: NodeContext,
   prev: EntityNodeType[],
 ): EntityNodeType[] {
   const prevById = new Map(prev.map((n) => [n.id, n]));
+  const fks = foreignKeysByTable(doc);
   return doc.tables.map((table) => {
     const old = prevById.get(table.name);
-    return {
-      ...old,
-      id: table.name,
-      type: "entity",
-      position: doc.layout?.[table.name] ?? old?.position ?? { x: 0, y: 0 },
-      selected: selection?.kind === "table" && selection.name === table.name,
-      data: {
-        table,
-        nameMode,
-        fkColumns: new Set(foreignKeyTargets(doc, table).keys()),
-        connectMode,
-        pending: pendingParent === table.name,
-      },
-    };
+    const fkColumns = (fks.get(table.name.toLowerCase()) ?? EMPTY_SET) as Set<string>;
+    const pending = pendingParent === table.name;
+    const data =
+      old &&
+      old.data.table === table &&
+      old.data.nameMode === nameMode &&
+      old.data.connectMode === connectMode &&
+      old.data.pending === pending &&
+      sameSet(old.data.fkColumns, fkColumns)
+        ? old.data
+        : { table, nameMode, fkColumns, connectMode, pending };
+    const position = doc.layout?.[table.name] ?? old?.position ?? { x: 0, y: 0 };
+    const selected = selection?.kind === "table" && selection.name === table.name;
+    if (
+      old &&
+      old.data === data &&
+      old.selected === selected &&
+      old.position.x === position.x &&
+      old.position.y === position.y
+    ) {
+      return old;
+    }
+    return { ...old, id: table.name, type: "entity", position, selected, data };
   });
 }
 
@@ -76,12 +110,54 @@ function columnId(doc: ErdDocument, tableName: string, column: string | undefine
   return table?.columns.find((c) => sameName(c.name, column ?? ""))?.name ?? column ?? "";
 }
 
+type EdgeBase = {
+  rel: ErdDocument["relationships"][number];
+  sourceColumn: string;
+  targetColumn: string;
+  selected: boolean;
+  data: BarkerEdgeType["data"] & object;
+};
+
+/** 카드 위치로 관계선이 붙을 쪽을 정한다. 붙는 쪽이 그대로면 이전 객체를 써서 다시 그리지 않는다 */
+function buildEdges(
+  bases: EdgeBase[],
+  nodes: EntityNodeType[],
+  prev: BarkerEdgeType[],
+): BarkerEdgeType[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  return bases.map((base, index) => {
+    const { rel } = base;
+    const [childSide, parentSide] = pickSides(byId.get(rel.from.table), byId.get(rel.to.table));
+    const sourceHandle = `${base.sourceColumn}:${childSide}`;
+    const targetHandle = `${base.targetColumn}:${parentSide}`;
+    const old = prev[index];
+    if (
+      old &&
+      old.data === base.data &&
+      old.selected === base.selected &&
+      old.sourceHandle === sourceHandle &&
+      old.targetHandle === targetHandle
+    ) {
+      return old;
+    }
+    return {
+      id: `rel-${index}`,
+      type: "barker" as const,
+      source: rel.from.table,
+      target: rel.to.table,
+      sourceHandle,
+      targetHandle,
+      selected: base.selected,
+      data: base.data,
+    };
+  });
+}
+
 export function Canvas() {
   const document = useDiagramStore((s) => s.document);
   const documentVersion = useDiagramStore((s) => s.documentVersion);
   const selection = useDiagramStore((s) => s.selection);
   const select = useDiagramStore((s) => s.select);
-  const moveTable = useDiagramStore((s) => s.moveTable);
   const tool = useDiagramStore((s) => s.tool);
   const pendingParent = useDiagramStore((s) => s.pendingParent);
   const pickForRelationship = useDiagramStore((s) => s.pickForRelationship);
@@ -128,39 +204,60 @@ export function Canvas() {
 
   const onNodesChange = useCallback(
     (changes: NodeChangeset<EntityNodeType>) => {
-      // 선택은 스토어가 관리하므로 select 변경은 버린다
+      // 선택은 스토어가 관리하므로 select 변경은 버린다.
+      // 키보드(Enter·Space)로 고른 경우도 여기로 오므로 "선택됨"만 스토어에 옮긴다
       const selects: NodeChange<EntityNodeType>[] = [];
-      for (const c of changes) if (c.type === "select") selects.push(c);
+      const moved: { id: string; position: { x: number; y: number } }[] = [];
+      for (const c of changes) {
+        if (c.type === "select") selects.push(c);
+        // 끌기를 마쳤거나 화살표 키로 옮긴 위치 (끄는 중에는 dragging이 true)
+        else if (c.type === "position" && c.dragging === false && c.position) {
+          moved.push({ id: c.id, position: c.position });
+        }
+      }
       for (const c of selects) changes.remove(c);
       if (!changes.isEmpty()) applyChanges(changes);
+
+      const state = useDiagramStore.getState();
+      const picked = [...selects].reverse().find((c) => c.type === "select" && c.selected);
+      if (picked && state.tool === "select") state.select({ kind: "table", name: picked.id });
+      for (const m of moved) state.moveTable(m.id, m.position);
     },
     [applyChanges],
   );
 
-  const edges = useMemo<BarkerEdgeType[]>(() => {
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    return document.relationships.map((rel, index) => {
-      const [childSide, parentSide] = pickSides(byId.get(rel.from.table), byId.get(rel.to.table));
-      const optionality = resolveOptionality(document, rel);
-      return {
-        id: `rel-${index}`,
-        type: "barker",
-        source: rel.from.table,
-        target: rel.to.table,
-        sourceHandle: `${columnId(document, rel.from.table, rel.from.columns[0])}:${childSide}`,
-        targetHandle: `${columnId(document, rel.to.table, rel.to.columns[0])}:${parentSide}`,
-        selected: selection?.kind === "relationship" && selection.index === index,
-        data: {
-          index,
-          route: rel.route,
-          from: optionality.from,
-          to: optionality.to,
-          many: rel.cardinality === "many-to-one",
-          identifying: !!rel.identifying,
-        },
-      };
-    });
-  }, [document, nodes, selection]);
+  // 관계선에서 카드 위치와 상관없는 부분은 문서·선택이 바뀔 때만 계산한다 (끄는 동안 재사용)
+  const edgeBases = useMemo<EdgeBase[]>(
+    () =>
+      document.relationships.map((rel, index) => {
+        const optionality = resolveOptionality(document, rel);
+        return {
+          rel,
+          sourceColumn: columnId(document, rel.from.table, rel.from.columns[0]),
+          targetColumn: columnId(document, rel.to.table, rel.to.columns[0]),
+          selected: selection?.kind === "relationship" && selection.index === index,
+          data: {
+            index,
+            route: rel.route,
+            from: optionality.from,
+            to: optionality.to,
+            many: rel.cardinality === "many-to-one",
+            identifying: !!rel.identifying,
+          },
+        };
+      }),
+    [document, selection],
+  );
+  const [edgeState, setEdgeState] = useState(() => ({
+    bases: edgeBases,
+    nodes,
+    edges: buildEdges(edgeBases, nodes, []),
+  }));
+  let edges = edgeState.edges;
+  if (edgeState.bases !== edgeBases || edgeState.nodes !== nodes) {
+    edges = buildEdges(edgeBases, nodes, edgeState.edges);
+    setEdgeState({ bases: edgeBases, nodes, edges });
+  }
 
   const isEmpty = document.tables.length === 0;
 
@@ -181,9 +278,6 @@ export function Canvas() {
           connectMode ? useDiagramStore.setState({ pendingParent: null }) : select(null)
         }
         onConnectEnd={onConnectEnd}
-        onNodeDragStop={(_, __, dragged) => {
-          for (const n of dragged) moveTable(n.id, n.position);
-        }}
         connectionMode={ConnectionMode.Loose}
         nodesConnectable
         nodesDraggable={!connectMode}

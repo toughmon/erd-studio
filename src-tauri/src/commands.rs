@@ -10,7 +10,9 @@ use tauri::ipc::Channel;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use ts_rs::TS;
 
-use crate::acp::{self, AcpProgress, AcpState, ImportRequest, MAX_AGENT_SOURCE_BYTES, SourceKind};
+use crate::acp::{
+    self, AcpProgress, AcpState, ImportOutcome, ImportRequest, MAX_AGENT_SOURCE_BYTES, SourceKind,
+};
 use crate::documents::{
     DocumentFiles, file_name_of, with_document_extension, with_sql_extension, write_atomic,
     write_document,
@@ -18,7 +20,7 @@ use crate::documents::{
 use crate::error::AppError;
 use crate::files::{MAX_IMPORT_BYTES, check_extension, decode_text, read_limited};
 use crate::model::ErdDocument;
-use crate::validate::{canonicalize_names, validate};
+use crate::validate::{normalize, validate};
 
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -94,7 +96,7 @@ pub fn load_document(path: &Path) -> Result<OpenedDocument, AppError> {
     if !issues.is_empty() {
         return Err(AppError::Invalid(issues));
     }
-    canonicalize_names(&mut document);
+    normalize(&mut document);
     Ok(OpenedDocument {
         file_name: file_name_of(path),
         document,
@@ -355,7 +357,7 @@ pub async fn acp_import(
     state: tauri::State<'_, AcpState>,
     request: ImportRequest,
     on_progress: Channel<AcpProgress>,
-) -> Result<ErdDocument, AppError> {
+) -> Result<ImportOutcome, AppError> {
     acp::check_source(&request.text)?;
     let guard = state.begin()?;
     tauri::async_runtime::spawn_blocking(move || {
@@ -395,10 +397,11 @@ pub async fn acp_import(
         );
         drop(guard);
         match &result {
-            Ok(doc) => eprintln!(
-                "[acp] 완료: 테이블 {}개, 관계 {}개",
-                doc.tables.len(),
-                doc.relationships.len()
+            Ok(outcome) => eprintln!(
+                "[acp] 완료: 테이블 {}개, 관계 {}개, 빠진 테이블 {}개",
+                outcome.document.tables.len(),
+                outcome.document.relationships.len(),
+                outcome.missing_tables.len()
             ),
             Err(e) => eprintln!("[acp] 실패 ({}): {e}", e.code()),
         }

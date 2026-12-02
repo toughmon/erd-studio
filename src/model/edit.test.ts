@@ -226,6 +226,85 @@ describe("테이블 삭제", () => {
   });
 });
 
+describe("키 변경 전파", () => {
+  const rel = (doc: ErdDocument, from: string, to: string) =>
+    doc.relationships.find((r) => r.from.table === from && r.to.table === to)!;
+
+  it("부모 PK 타입을 바꾸면 참조하는 FK 컬럼 타입도 바뀐다", () => {
+    const r = must(updateColumn(sampleDoc, "orders", 0, { type: "INT UNSIGNED" }));
+    for (const child of ["order_item", "payment", "delivery"]) {
+      expect(table(r.doc, child).columns.find((c) => c.name === "order_id")!.type).toBe(
+        "INT UNSIGNED",
+      );
+    }
+    expect(table(r.doc, "orders").columns[1]!.type).toBe("BIGINT UNSIGNED"); // member_id는 그대로
+  });
+
+  it("부모 PK에 컬럼을 더하면 자식에 FK를 옮기고, 빼면 다시 지운다", () => {
+    const added = must(addColumn(sampleDoc, "orders"));
+    const withPk = must(
+      updateColumn(added.doc, "orders", added.index, { name: "shop_id", type: "INT", pk: true }),
+    );
+    const item = table(withPk.doc, "order_item");
+    expect(item.columns.find((c) => c.name === "shop_id")).toMatchObject({ pk: true });
+    expect(rel(withPk.doc, "order_item", "orders").from.columns).toEqual(["order_id", "shop_id"]);
+    const payment = table(withPk.doc, "payment").columns.find((c) => c.name === "shop_id");
+    expect(payment).toMatchObject({ type: "INT", nullable: false });
+    expect(payment?.pk).toBeUndefined();
+
+    const back = must(updateColumn(withPk.doc, "orders", added.index, { pk: false }));
+    expect(table(back.doc, "order_item").columns.some((c) => c.name === "shop_id")).toBe(false);
+    expect(table(back.doc, "payment").columns.some((c) => c.name === "shop_id")).toBe(false);
+    expect(rel(back.doc, "order_item", "orders").to.columns).toEqual(["order_id"]);
+  });
+
+  it("관계가 참조하는 유일한 키는 PK를 풀 수 없다 (UNIQUE로 남기면 된다)", () => {
+    const r = updateColumn(sampleDoc, "member", 0, { pk: false });
+    expect(r.ok).toBe(false);
+    expect(must(updateColumn(sampleDoc, "member", 0, { pk: false, unique: true })).ok).toBe(true);
+  });
+
+  it("FK 컬럼의 NULL·PK를 바꾸면 관계의 선택성과 식별 여부가 따라간다", () => {
+    const optional = must(updateColumn(sampleDoc, "payment", 1, { nullable: true }));
+    const payRel = rel(optional.doc, "payment", "orders");
+    expect(resolveOptionality(optional.doc, payRel).from).toBe("optional");
+    expect(payRel.optionality?.from).toBe("optional");
+
+    const nonId = must(updateColumn(sampleDoc, "order_item", 0, { pk: false }));
+    expect(rel(nonId.doc, "order_item", "orders").identifying).toBeUndefined();
+    const id = must(updateColumn(sampleDoc, "payment", 1, { pk: true }));
+    expect(rel(id.doc, "payment", "orders").identifying).toBe(true);
+  });
+
+  it("SET NULL 관계의 FK는 NOT NULL로 바꿀 수 없고, NOT NULL FK에는 SET NULL을 걸 수 없다", () => {
+    expect(updateColumn(sampleDoc, "category", 1, { nullable: false }).ok).toBe(false);
+    const index = sampleDoc.relationships.findIndex((r) => r.from.table === "orders");
+    expect(updateRelationship(sampleDoc, index, { onDelete: "SET NULL" }).ok).toBe(false);
+    const ok = must(
+      updateRelationship(sampleDoc, index, { childOptional: true, onDelete: "SET NULL" }),
+    );
+    expect(ok.doc.relationships[index]!.onDelete).toBe("SET NULL");
+  });
+
+  it("같은 부모로 관계를 또 만들면 새 FK를 만들고 알린다", () => {
+    const r = must(
+      connectTables(sampleDoc, "member", "orders", {
+        identifying: false,
+        cardinality: "many-to-one",
+      }),
+    );
+    expect(r.sameParent).toBe(true);
+    expect(r.fkColumns).toEqual(["member_id_2"]);
+    const first = must(
+      connectTables(sampleDoc, "member", "payment", {
+        identifying: false,
+        cardinality: "many-to-one",
+      }),
+    );
+    expect(first.sameParent).toBe(false);
+  });
+});
+
 describe("대소문자가 다른 참조", () => {
   // 손으로 쓴 JSON은 관계가 테이블·컬럼 이름을 다른 대소문자로 가리킬 수 있다
   const shouted = (): ErdDocument => ({

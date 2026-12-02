@@ -29,7 +29,7 @@ use ts_rs::TS;
 
 use crate::error::AppError;
 use crate::model::ErdDocument;
-use crate::validate::{ValidationIssue, canonicalize_names, validate};
+use crate::validate::{ValidationIssue, normalize, validate};
 use launcher::Launcher;
 use rpc::{AgentProcess, Inbound, Reply, RpcError};
 
@@ -95,6 +95,18 @@ pub enum AcpProgress {
     Retrying {
         problems: u32,
     },
+}
+
+/// 가져오기 결과. 원문에 있는데 결과에서 빠진 테이블이 있으면 함께 알린다
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImportOutcome {
+    pub document: ErdDocument,
+    /// 원문(SQL)의 CREATE TABLE 중 결과에 없는 테이블 이름
+    pub missing_tables: Vec<String>,
+    /// 원문에서 센 테이블 수 (셀 수 없으면 null)
+    pub expected_tables: Option<u32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -190,7 +202,7 @@ pub fn run_import(
     cancel: &CancelToken,
     timeouts: Timeouts,
     progress: &mut dyn FnMut(AcpProgress),
-) -> Result<ErdDocument, AppError> {
+) -> Result<ImportOutcome, AppError> {
     check_source(&request.text)?;
     let workdir = WorkDir::create()?;
 
@@ -253,6 +265,10 @@ pub fn run_import(
 
     let mut text = prompt::conversion_prompt(request);
     let expected_tables = estimate::expected_tables(request.kind, &request.text);
+    let expected_names = match request.kind {
+        SourceKind::Sql => estimate::sql_table_names(&request.text),
+        SourceKind::Json => Vec::new(),
+    };
     let mut attempt = 0;
     loop {
         progress(AcpProgress::Requesting);
@@ -271,10 +287,27 @@ pub fn run_import(
         progress(AcpProgress::Validating);
         match check_reply(&reply) {
             Ok(mut document) => {
+                let missing = missing_tables(&expected_names, &document);
+                // 빠진 테이블이 있으면 한 번 더 요청한다. 그래도 빠지면 결과와 함께 알린다
+                if !missing.is_empty() && attempt < MAX_REPAIRS {
+                    attempt += 1;
+                    progress(AcpProgress::Retrying {
+                        problems: missing.len() as u32,
+                    });
+                    text = prompt::repair_prompt(&[format!(
+                        "These tables are defined in the input but missing from the document: {}. Include every table from the input.",
+                        missing.join(", ")
+                    )]);
+                    continue;
+                }
                 if document.name.is_none() {
                     document.name = request.source_name.as_deref().map(document_name);
                 }
-                return Ok(document);
+                return Ok(ImportOutcome {
+                    document,
+                    missing_tables: missing,
+                    expected_tables,
+                });
             }
             Err(Problem::Auth) => return Err(AppError::AgentAuth),
             Err(problem) if attempt < MAX_REPAIRS => {
@@ -288,6 +321,20 @@ pub fn run_import(
             Err(problem) => return Err(problem.into_error()),
         }
     }
+}
+
+/// 원문에 있는데 결과 문서에 없는 테이블 (대소문자 무시)
+fn missing_tables(expected: &[String], document: &ErdDocument) -> Vec<String> {
+    expected
+        .iter()
+        .filter(|name| {
+            !document
+                .tables
+                .iter()
+                .any(|t| t.name.to_lowercase() == name.to_lowercase())
+        })
+        .cloned()
+        .collect()
 }
 
 /// 진행률 계산용 정보
@@ -336,7 +383,11 @@ fn run_turn(
                         if let Some(chunk) = update.pointer("/content/text").and_then(Value::as_str)
                         {
                             if reply.len() + chunk.len() > MAX_REPLY_BYTES {
-                                overflow = true;
+                                // 더 받아도 쓸 수 없으므로 바로 턴을 끝낸다
+                                if !overflow {
+                                    overflow = true;
+                                    cancel.cancel();
+                                }
                             } else {
                                 reply.push_str(chunk);
                             }
@@ -391,15 +442,15 @@ fn run_turn(
              입력 내용에 에이전트에게 보내는 지시문이 섞여 있지 않은지 확인하세요"
         )));
     }
+    if overflow {
+        return Err(AppError::AgentOutput(
+            "에이전트 응답이 너무 깁니다. 스크립트를 나눠서 가져오세요".to_string(),
+        ));
+    }
     if cancel.is_cancelled() {
         return Err(AppError::Cancelled);
     }
     let result = result.map_err(rpc_error)?;
-    if overflow {
-        return Err(AppError::AgentOutput(
-            "에이전트 응답이 너무 깁니다".to_string(),
-        ));
-    }
     match result.get("stopReason").and_then(Value::as_str) {
         Some("end_turn") => Ok(reply),
         Some("max_tokens") => Err(AppError::AgentOutput(
@@ -487,7 +538,7 @@ fn check_reply(reply: &str) -> Result<ErdDocument, Problem> {
     }
     let issues = validate(&document);
     if issues.is_empty() {
-        canonicalize_names(&mut document);
+        normalize(&mut document);
         Ok(document)
     } else {
         Err(Problem::Invalid(issues))
@@ -625,7 +676,7 @@ mod tests {
         }
     }
 
-    fn run(mode: &str) -> Option<(Result<ErdDocument, AppError>, Vec<AcpProgress>)> {
+    fn run(mode: &str) -> Option<(Result<ImportOutcome, AppError>, Vec<AcpProgress>)> {
         let launcher = fake_launcher(mode)?;
         let mut events = Vec::new();
         let result = run_import(
@@ -643,7 +694,9 @@ mod tests {
         let Some((result, events)) = run("ok") else {
             return;
         };
-        let doc = result.expect("conversion should succeed");
+        let outcome = result.expect("conversion should succeed");
+        assert!(outcome.missing_tables.is_empty());
+        let doc = outcome.document;
         assert_eq!(doc.name.as_deref(), Some("league"));
         assert_eq!(doc.tables.len(), 2);
         assert_eq!(doc.relationships.len(), 1);
@@ -684,7 +737,40 @@ mod tests {
         let Some((result, events)) = run("repair") else {
             return;
         };
-        assert_eq!(result.expect("second answer is valid").tables.len(), 2);
+        assert_eq!(
+            result
+                .expect("second answer is valid")
+                .document
+                .tables
+                .len(),
+            2
+        );
+        assert!(events.contains(&AcpProgress::Retrying { problems: 1 }));
+    }
+
+    #[test]
+    fn asks_again_for_missing_tables_then_reports_them() {
+        let Some(launcher) = fake_launcher("partial") else {
+            return;
+        };
+        let request = ImportRequest {
+            kind: SourceKind::Sql,
+            text:
+                "CREATE TABLE team (id INT PRIMARY KEY);\nCREATE TABLE coach (id INT PRIMARY KEY);"
+                    .to_string(),
+            source_name: None,
+        };
+        let mut events = Vec::new();
+        let outcome = run_import(
+            &launcher,
+            &request,
+            &CancelToken::default(),
+            quick(),
+            &mut |p| events.push(p),
+        )
+        .expect("a partial result is still returned");
+        assert_eq!(outcome.missing_tables, vec!["coach".to_string()]);
+        assert_eq!(outcome.document.tables.len(), 2);
         assert!(events.contains(&AcpProgress::Retrying { problems: 1 }));
     }
 

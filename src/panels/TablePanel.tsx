@@ -1,3 +1,4 @@
+import { useReactFlow } from "@xyflow/react";
 import { Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { tintVar } from "../lib/tints";
@@ -10,6 +11,19 @@ export function TablePanel() {
   const selection = useDiagramStore((s) => s.selection);
   const select = useDiagramStore((s) => s.select);
   const addTable = useAddTable();
+  const { getNode, getZoom, setCenter } = useReactFlow();
+  /** 목록에서 고른 테이블을 선택하고 캔버스 가운데로 옮긴다 (확대 비율은 그대로) */
+  const reveal = (name: string) => {
+    select({ kind: "table", name });
+    const node = getNode(name);
+    if (!node) return;
+    const width = node.measured?.width ?? 0;
+    const height = node.measured?.height ?? 0;
+    void setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      zoom: getZoom(),
+      duration: 200,
+    });
+  };
   const [query, setQuery] = useState("");
   const logical = nameModeOf(document) === "logical";
 
@@ -50,6 +64,7 @@ export function TablePanel() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="테이블·컬럼 검색"
+            aria-label="테이블·컬럼 검색"
             className="min-w-0 flex-1 bg-transparent text-[12px] outline-none placeholder:text-ink-3"
           />
         </label>
@@ -62,7 +77,7 @@ export function TablePanel() {
             <li key={table.name}>
               <button
                 type="button"
-                onClick={() => select({ kind: "table", name: table.name })}
+                onClick={() => reveal(table.name)}
                 className={`flex h-8 w-full items-center gap-2 rounded-md px-2 text-left ${
                   active ? "bg-accent-soft" : "hover:bg-hover"
                 }`}

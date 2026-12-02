@@ -33,6 +33,12 @@ pub fn run() {
         .on_menu_event(window_guard::macos_menu::on_menu_event);
 
     builder
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            // 가져오기 도중 앱을 닫으면 작업 스레드가 정리할 틈 없이 끝나므로 여기서 에이전트를 끝낸다
+            if let tauri::RunEvent::Exit = event {
+                acp::rpc::kill_all_agents();
+            }
+        });
 }

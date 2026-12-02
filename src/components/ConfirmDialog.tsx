@@ -1,12 +1,15 @@
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useDiagramStore } from "../model/store";
+import { useFocusTrap } from "./useFocusTrap";
 
 /** 저장하지 않은 변경을 버릴지 묻는 창 */
 export function ConfirmDialog() {
   const confirm = useDiagramStore((s) => s.confirm);
   const close = useDiagramStore((s) => s.closeConfirm);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(boxRef, !!confirm);
 
   useEffect(() => {
     if (!confirm) return;
@@ -22,6 +25,7 @@ export function ConfirmDialog() {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6">
       <div
+        ref={boxRef}
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-title"

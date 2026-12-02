@@ -13,7 +13,7 @@ import type { Position } from "../bindings/Position";
 import type { ReferentialAction } from "../bindings/ReferentialAction";
 import type { Relationship } from "../bindings/Relationship";
 import type { Table } from "../bindings/Table";
-import { findTable, sameName } from "./barker";
+import { findTable, isNotNull, sameName } from "./barker";
 
 export type EditResult<T = object> =
   ({ ok: true; doc: ErdDocument } & T) | { ok: false; error: string };
@@ -192,7 +192,232 @@ export function updateColumn(
       })),
     };
   }
+
+  // 부모 쪽: PK에서 빼면 자식에게 옮겨 준 FK 컬럼도 뺀다 (UNIQUE로 남기면 참조는 그대로 둔다)
+  if (column.pk && !next.pk && !next.unique) {
+    const removed = unmigratePk(result, tableName, next.name);
+    if (!removed.ok) return removed;
+    result = removed.doc;
+  }
+  // 부모 쪽: 키 타입을 바꾸면 참조하는 FK 컬럼도 같은 타입으로 (식별 관계로 이어진 손자까지)
+  if (next.type !== column.type) {
+    result = propagateType(result, tableName, next.name, next.type);
+  }
+  // 부모 쪽: PK에 컬럼을 더하면 자식들에게 FK 컬럼을 옮겨 준다
+  if (!column.pk && next.pk) {
+    const oldPk = table.columns.filter((c) => c.pk).map((c) => c.name);
+    result = migrateNewPk(result, tableName, compact(next), oldPk);
+  }
+  // 자식 쪽: FK 컬럼의 NULL·PK가 바뀌면 관계의 선택성·식별 여부를 맞춘다
+  if (column.pk !== next.pk || column.nullable !== next.nullable || next.name !== oldName) {
+    const synced = syncChildRelationships(result, tableName);
+    if (!synced.ok) return synced;
+    result = synced.doc;
+  }
   return ok(result);
+}
+
+/** 이 테이블의 컬럼을 참조하는(이 테이블이 부모인) 관계 */
+function referencingRelationships(
+  doc: ErdDocument,
+  tableName: string,
+  columnName: string,
+): Relationship[] {
+  return doc.relationships.filter(
+    (r) => sameName(r.to.table, tableName) && r.to.columns.some((c) => sameName(c, columnName)),
+  );
+}
+
+function setColumn(doc: ErdDocument, tableName: string, column: Column, next: Column) {
+  return mapTable(doc, tableName, (t) => ({
+    ...t,
+    columns: t.columns.map((c) => (c === column ? next : c)),
+  }));
+}
+
+/** 부모 키 컬럼의 타입을 그 키를 참조하는 FK 컬럼에 옮긴다 */
+function propagateType(
+  doc: ErdDocument,
+  tableName: string,
+  columnName: string,
+  type: string,
+  seen = new Set<string>(),
+): ErdDocument {
+  const key = `${tableName}.${columnName}`.toLowerCase();
+  if (seen.has(key)) return doc;
+  seen.add(key);
+  let out = doc;
+  for (const rel of referencingRelationships(doc, tableName, columnName)) {
+    const pos = rel.to.columns.findIndex((c) => sameName(c, columnName));
+    const fkName = rel.from.columns[pos];
+    const child = findTable(out, rel.from.table);
+    const fk = fkName ? child?.columns.find((c) => sameName(c.name, fkName)) : undefined;
+    if (!child || !fk) continue;
+    if (fk.type !== type) out = setColumn(out, child.name, fk, { ...fk, type });
+    out = propagateType(out, child.name, fk.name, type, seen);
+  }
+  return out;
+}
+
+/**
+ * 부모 PK에 컬럼이 더해졌을 때, 기존 PK 전체를 참조하던 관계마다 자식에 FK 컬럼을 더한다.
+ * 식별 관계면 자식 PK도 늘어나므로 그 자식의 자식에게도 이어서 옮긴다
+ */
+function migrateNewPk(
+  doc: ErdDocument,
+  tableName: string,
+  newPk: Column,
+  oldPk: string[],
+  depth = 0,
+): ErdDocument {
+  if (oldPk.length === 0 || depth > 32) return doc;
+  const samePk = (cols: string[]) =>
+    cols.length === oldPk.length && cols.every((c) => oldPk.some((p) => sameName(p, c)));
+  let out = doc;
+  for (let i = 0; i < out.relationships.length; i++) {
+    const rel = out.relationships[i]!;
+    if (!sameName(rel.to.table, tableName) || !samePk(rel.to.columns)) continue;
+    const child = findTable(out, rel.from.table);
+    if (!child) continue;
+    const self = sameName(child.name, tableName);
+    const fkNow = rel.from.columns.map((n) => child.columns.find((c) => sameName(c.name, n)));
+    const mandatory = fkNow.every((c) => c && isNotNull(c));
+    const identifying = !!rel.identifying && !self;
+    const fk = compact<Column>({
+      name: uniqueName(
+        self ? `parent_${newPk.name}` : newPk.name,
+        child.columns.map((c) => c.name),
+      ),
+      logicalName: newPk.logicalName,
+      type: newPk.type,
+      pk: identifying,
+      nullable: !identifying && !mandatory,
+    });
+    const childOldPk = child.columns.filter((c) => c.pk).map((c) => c.name);
+    const columns = [...child.columns];
+    if (identifying) {
+      const lastPk = columns.reduce((last, c, idx) => (c.pk ? idx : last), -1);
+      columns.splice(lastPk + 1, 0, fk);
+    } else {
+      columns.push(fk);
+    }
+    out = mapTable(out, child.name, (t) => ({ ...t, columns }));
+    out = {
+      ...out,
+      relationships: out.relationships.map((r, idx) =>
+        idx === i
+          ? {
+              ...r,
+              from: { ...r.from, columns: [...r.from.columns, fk.name] },
+              to: { ...r.to, columns: [...r.to.columns, newPk.name] },
+            }
+          : r,
+      ),
+    };
+    if (identifying) out = migrateNewPk(out, child.name, fk, childOldPk, depth + 1);
+  }
+  return out;
+}
+
+/**
+ * 부모 PK에서 컬럼이 빠졌을 때, 그 컬럼을 참조하던 관계에서 짝을 빼고 자식의 FK 컬럼을 지운다.
+ * 식별 관계로 자식 PK에도 들어가 있었다면 그 자식의 자식에게도 이어서 적용한다.
+ * 관계에 남는 컬럼이 없어지면 거절한다
+ */
+function unmigratePk(
+  doc: ErdDocument,
+  tableName: string,
+  columnName: string,
+  depth = 0,
+): EditResult {
+  if (depth > 32) return ok(doc);
+  const refs = referencingRelationships(doc, tableName, columnName);
+  const single = refs.filter((r) => r.to.columns.length === 1);
+  if (single.length > 0) {
+    const children = single.map((r) => r.from.table).join(", ");
+    return fail(
+      `이 컬럼은 ${children} 관계가 참조하는 유일한 키라 PK를 풀 수 없습니다. 관계를 먼저 지우거나 UNIQUE로 지정하세요`,
+    );
+  }
+  let out = doc;
+  for (const rel of refs) {
+    const pos = rel.to.columns.findIndex((c) => sameName(c, columnName));
+    const fkName = rel.from.columns[pos];
+    out = {
+      ...out,
+      relationships: out.relationships.map((r) =>
+        r === rel
+          ? {
+              ...r,
+              from: { ...r.from, columns: r.from.columns.filter((_, i) => i !== pos) },
+              to: { ...r.to, columns: r.to.columns.filter((_, i) => i !== pos) },
+            }
+          : r,
+      ),
+    };
+    const child = findTable(out, rel.from.table);
+    const fk = fkName ? child?.columns.find((c) => sameName(c.name, fkName)) : undefined;
+    if (!child || !fk || sameName(child.name, tableName)) continue;
+    // 다른 관계가 FK로 쓰고 있으면 컬럼은 남긴다
+    const stillUsed = out.relationships.some(
+      (r) => sameName(r.from.table, child.name) && r.from.columns.some((c) => sameName(c, fk.name)),
+    );
+    if (stillUsed) continue;
+    if (fk.pk) {
+      const deeper = unmigratePk(out, child.name, fk.name, depth + 1);
+      if (!deeper.ok) return deeper;
+      out = deeper.doc;
+    }
+    const index = findTable(out, child.name)!.columns.findIndex((c) => sameName(c.name, fk.name));
+    const removed = deleteColumn(out, child.name, index);
+    if (removed.ok) out = removed.doc;
+  }
+  return ok(out);
+}
+
+/**
+ * 이 테이블이 자식인 관계를 FK 컬럼 상태에 맞춘다.
+ * - FK 컬럼이 모두 PK면 식별 관계 (바커의 UID 바)
+ * - FK 컬럼이 모두 NOT NULL이면 자식 쪽 필수
+ * NOT NULL인데 SET NULL 동작이 걸려 있으면 거절한다
+ */
+function syncChildRelationships(doc: ErdDocument, tableName: string): EditResult {
+  const child = findTable(doc, tableName);
+  if (!child) return ok(doc);
+  let changed = false;
+  const relationships: Relationship[] = [];
+  for (const rel of doc.relationships) {
+    if (!sameName(rel.from.table, tableName)) {
+      relationships.push(rel);
+      continue;
+    }
+    const fks = rel.from.columns.map((n) => child.columns.find((c) => sameName(c.name, n)));
+    if (fks.some((c) => !c)) {
+      relationships.push(rel);
+      continue;
+    }
+    const notNull = fks.every((c) => isNotNull(c!));
+    if (notNull && (rel.onDelete === "SET NULL" || rel.onUpdate === "SET NULL")) {
+      return fail(
+        `${rel.to.table} 관계가 SET NULL 동작을 쓰고 있어 FK 컬럼을 NOT NULL로 바꿀 수 없습니다. 관계의 ON DELETE·ON UPDATE를 먼저 바꾸세요`,
+      );
+    }
+    const identifying = !sameName(rel.from.table, rel.to.table) && fks.every((c) => c!.pk);
+    const from = notNull ? "mandatory" : "optional";
+    if (identifying === !!rel.identifying && (!rel.optionality || rel.optionality.from === from)) {
+      relationships.push(rel);
+      continue;
+    }
+    changed = true;
+    relationships.push(
+      compact({
+        ...rel,
+        identifying,
+        optionality: rel.optionality ? { ...rel.optionality, from } : undefined,
+      }),
+    );
+  }
+  return ok(changed ? { ...doc, relationships } : doc);
 }
 
 export function moveColumn(
@@ -254,7 +479,7 @@ export function connectTables(
   parentName: string,
   childName: string,
   kind: RelationKind,
-): EditResult<{ index: number }> {
+): EditResult<{ index: number; sameParent: boolean; fkColumns: string[] }> {
   const parent = findTable(doc, parentName);
   const child = findTable(doc, childName);
   if (!parent || !child) return fail("테이블을 찾을 수 없습니다");
@@ -311,6 +536,13 @@ export function connectTables(
   }
 
   const parentColumns = pkColumns.map((c) => c.name);
+  // 같은 부모 키를 가리키는 관계가 이미 있으면 알린다 (작성자·수정자처럼 일부러 만들 수도 있다)
+  const sameParent = doc.relationships.some(
+    (r) =>
+      sameName(r.from.table, child.name) &&
+      sameName(r.to.table, parent.name) &&
+      r.to.columns.join().toLowerCase() === parentColumns.join().toLowerCase(),
+  );
   const duplicate = doc.relationships.some(
     (r) =>
       sameName(r.from.table, child.name) &&
@@ -337,7 +569,7 @@ export function connectTables(
   const next = mapTable(doc, child.name, (t) => ({ ...t, columns }));
   return ok(
     { ...next, relationships: [...next.relationships, relationship] },
-    { index: next.relationships.length },
+    { index: next.relationships.length, sameParent, fkColumns: fkNames },
   );
 }
 
@@ -401,13 +633,20 @@ export function updateRelationship(
   };
   const action = (value: ReferentialAction | null | undefined, current?: ReferentialAction) =>
     value === undefined ? current : (value ?? undefined);
+  const onDelete = action(patch.onDelete, rel.onDelete);
+  const onUpdate = action(patch.onUpdate, rel.onUpdate);
+  if (!childOptional && (onDelete === "SET NULL" || onUpdate === "SET NULL")) {
+    return fail(
+      "자식 쪽이 필수(FK가 NOT NULL)라 SET NULL을 쓸 수 없습니다. 자식 쪽을 선택으로 바꾸거나 다른 동작을 고르세요",
+    );
+  }
   const nextRel: Relationship = compact({
     ...rel,
     cardinality,
     identifying,
     optionality,
-    onDelete: action(patch.onDelete, rel.onDelete),
-    onUpdate: action(patch.onUpdate, rel.onUpdate),
+    onDelete,
+    onUpdate,
   });
 
   const next = mapTable(doc, child.name, (t) => ({ ...t, columns }));

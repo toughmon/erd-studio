@@ -3,6 +3,7 @@ import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import type { Position } from "../bindings/Position";
 import type { SourceKind } from "../bindings/SourceKind";
+import { sameName } from "./barker";
 import * as edit from "./edit";
 import { withLayout } from "./layout";
 
@@ -49,6 +50,8 @@ type DiagramState = {
   fileHandle: number | null;
   /** 마지막 저장 이후 바뀌었는지 */
   dirty: boolean;
+  /** 마지막으로 저장했거나 파일에서 연 문서. 되돌리기로 이 상태에 오면 "저장됨"으로 본다 */
+  savedDocument: ErdDocument | null;
   /** 입력 칸에 아직 반영하지 않은(포커스를 잃기 전) 값이 있는지 */
   draftPending: boolean;
   /** 문서를 새로 열 때마다 1씩 늘어난다 (캔버스 화면 맞춤에 쓴다) */
@@ -76,7 +79,8 @@ type DiagramState = {
    * 넘기는 문서는 Rust 쪽 검증을 통과한 것이어야 한다.
    */
   loadDocument: (doc: ErdDocument, fileName: string | null, handle?: number | null) => void;
-  markSaved: (fileName: string, handle: number) => void;
+  /** 저장을 마쳤을 때. `saved`는 실제로 저장한 문서 (생략하면 지금 문서) */
+  markSaved: (fileName: string, handle: number, saved?: ErdDocument) => void;
   select: (selection: Selection) => void;
   setNameMode: (mode: NameMode) => void;
 
@@ -124,14 +128,51 @@ export function nameModeOf(doc: ErdDocument): NameMode {
   return doc.view?.nameMode ?? "logical";
 }
 
-function validSelection(doc: ErdDocument, selection: Selection): Selection {
+/** 관계를 구별하는 값 (관계에는 ID가 없어 양 끝 테이블·컬럼으로 찾는다) */
+function relationshipKey(r: ErdDocument["relationships"][number]): string {
+  const end = (e: { table: string; columns: string[] }) =>
+    [e.table, ...e.columns].map((s) => s.toLowerCase()).join(",");
+  return `${end(r.from)}>${end(r.to)}`;
+}
+
+/**
+ * 문서가 바뀐 뒤에도 같은 대상을 가리키도록 선택을 맞춘다.
+ * 관계는 순서 번호로 선택하므로, 되돌리기 등으로 순서가 바뀌면 같은 관계를 다시 찾는다
+ */
+function validSelection(prev: ErdDocument, doc: ErdDocument, selection: Selection): Selection {
   if (selection?.kind === "table") {
     return doc.tables.some((t) => t.name === selection.name) ? selection : null;
   }
   if (selection?.kind === "relationship") {
-    return selection.index < doc.relationships.length ? selection : null;
+    const rel = prev.relationships[selection.index];
+    if (!rel) return null;
+    if (doc.relationships[selection.index] === rel) return selection;
+    let index = doc.relationships.indexOf(rel);
+    if (index < 0) {
+      const key = relationshipKey(rel);
+      index = doc.relationships.findIndex((r) => relationshipKey(r) === key);
+    }
+    return index < 0 ? null : { kind: "relationship", index };
   }
   return null;
+}
+
+/** 저장한 문서와 내용이 같은지. 편집 함수는 바뀌지 않은 부분을 그대로 두므로 참조로 비교한다 */
+function sameContent(doc: ErdDocument, saved: ErdDocument | null): boolean {
+  if (!saved) return false;
+  if (doc === saved) return true;
+  return (
+    doc.tables === saved.tables &&
+    doc.relationships === saved.relationships &&
+    doc.layout === saved.layout &&
+    doc.name === saved.name &&
+    JSON.stringify(doc.view ?? null) === JSON.stringify(saved.view ?? null)
+  );
+}
+
+/** 관계 도구에서 고른 부모 테이블이 사라졌으면 비운다 */
+function validPending(doc: ErdDocument, pending: string | null): string | null {
+  return pending && doc.tables.some((t) => t.name === pending) ? pending : null;
 }
 
 const freshDocumentState = {
@@ -154,7 +195,9 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
         past: coalesce ? s.past : [...s.past, s.document].slice(-HISTORY_LIMIT),
         future: [],
         lastEdit: key ? { key, at: now } : null,
-        dirty: true,
+        dirty: !sameContent(doc, s.savedDocument),
+        selection: validSelection(s.document, doc, s.selection),
+        pendingParent: validPending(doc, s.pendingParent),
         ...extra,
       };
     });
@@ -167,6 +210,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     fileName: null,
     fileHandle: null,
     dirty: false,
+    savedDocument: null,
     draftPending: false,
     documentVersion: 0,
     notice: null,
@@ -177,40 +221,58 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     ...freshDocumentState,
 
     newDocument: () =>
-      set((s) => ({
-        ...freshDocumentState,
-        screen: "editor",
-        document: createEmptyDocument(),
-        fileName: null,
-        fileHandle: null,
-        dirty: false,
-        documentVersion: s.documentVersion + 1,
-      })),
+      set((s) => {
+        const document = createEmptyDocument();
+        return {
+          ...freshDocumentState,
+          screen: "editor",
+          document,
+          savedDocument: document,
+          fileName: null,
+          fileHandle: null,
+          dirty: false,
+          documentVersion: s.documentVersion + 1,
+        };
+      }),
 
     loadDocument: (doc, fileName, handle = null) =>
-      set((s) => ({
-        ...freshDocumentState,
-        screen: "editor",
-        document: withLayout(doc),
-        fileName,
-        fileHandle: handle,
-        // 파일에서 연 문서만 "저장됨"이다. 가져온 결과는 아직 저장 전이다
-        dirty: handle === null,
-        documentVersion: s.documentVersion + 1,
-      })),
+      set((s) => {
+        const document = withLayout(doc);
+        return {
+          ...freshDocumentState,
+          screen: "editor",
+          document,
+          // 파일에서 연 문서만 "저장됨"이다. 가져온 결과는 아직 저장 전이다
+          savedDocument: handle === null ? null : document,
+          fileName,
+          fileHandle: handle,
+          dirty: handle === null,
+          documentVersion: s.documentVersion + 1,
+        };
+      }),
 
-    markSaved: (fileName, handle) => set({ fileName, fileHandle: handle, dirty: false }),
+    markSaved: (fileName, handle, saved) =>
+      set((s) => {
+        const savedDocument = saved ?? s.document;
+        // 저장하는 동안 바뀐 내용이 있으면 "변경됨"을 유지한다
+        return {
+          fileName,
+          fileHandle: handle,
+          savedDocument,
+          dirty: !sameContent(s.document, savedDocument),
+        };
+      }),
 
     select: (selection) => set({ selection }),
 
     setNameMode: (mode) =>
-      set((s) => ({
-        document: {
+      set((s) => {
+        const document = {
           ...s.document,
           view: { showFkColumns: true, ...s.document.view, nameMode: mode },
-        },
-        dirty: true,
-      })),
+        };
+        return { document, dirty: !sameContent(document, s.savedDocument) };
+      }),
 
     undo: () =>
       set((s) => {
@@ -222,8 +284,9 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
           past: s.past.slice(0, -1),
           future: [s.document, ...s.future].slice(0, HISTORY_LIMIT),
           lastEdit: null,
-          dirty: true,
-          selection: validSelection(document, s.selection),
+          dirty: !sameContent(document, s.savedDocument),
+          selection: validSelection(s.document, document, s.selection),
+          pendingParent: validPending(document, s.pendingParent),
         };
       }),
 
@@ -237,8 +300,9 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
           past: [...s.past, s.document].slice(-HISTORY_LIMIT),
           future: s.future.slice(1),
           lastEdit: null,
-          dirty: true,
-          selection: validSelection(document, s.selection),
+          dirty: !sameContent(document, s.savedDocument),
+          selection: validSelection(s.document, document, s.selection),
+          pendingParent: validPending(document, s.pendingParent),
         };
       }),
 
@@ -269,10 +333,27 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       return null;
     },
 
-    moveTable: (name, position) => commit(edit.moveTable(get().document, name, position)),
+    // 키보드로 여러 번 옮기면 되돌리기 한 번으로 묶는다
+    moveTable: (name, position) =>
+      commit(edit.moveTable(get().document, name, position), `move:${name}`),
 
-    deleteTable: (name) =>
-      commit(edit.deleteTable(get().document, name), undefined, { selection: null }),
+    deleteTable: (name) => {
+      const doc = get().document;
+      const touching = doc.relationships.filter(
+        (r) => sameName(r.from.table, name) || sameName(r.to.table, name),
+      );
+      // 이 테이블을 부모로 둔 자식의 FK 컬럼은 남는다 (관계를 지울 때와 같은 동작)
+      const leftFks = touching
+        .filter((r) => sameName(r.to.table, name) && !sameName(r.from.table, name))
+        .map((r) => `${r.from.table}.${r.from.columns.join(", ")}`);
+      commit(edit.deleteTable(doc, name), undefined, { selection: null });
+      const lines: string[] = [];
+      if (touching.length > 0) lines.push(`연결된 관계 ${touching.length}개도 함께 지웠습니다`);
+      if (leftFks.length > 0)
+        lines.push(`자식 테이블의 FK 컬럼은 남겨 두었습니다: ${leftFks.join(" · ")}`);
+      lines.push("되돌리려면 ⌘Z / Ctrl+Z");
+      set({ notice: { tone: "info", title: `${name} 테이블을 지웠습니다`, lines } });
+    },
 
     addColumn: (table) => {
       const r = edit.addColumn(get().document, table);
@@ -321,6 +402,18 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
         pendingParent: null,
         tool: "select",
       });
+      if (r.sameParent) {
+        set({
+          notice: {
+            tone: "info",
+            title: `${child}에서 ${parent}를 가리키는 관계가 이미 있어 FK를 하나 더 만들었습니다`,
+            lines: [
+              `새 FK 컬럼: ${r.fkColumns.join(", ")} (작성자·수정자처럼 역할이 다르면 이름을 바꾸세요)`,
+              "실수였다면 ⌘Z / Ctrl+Z",
+            ],
+          },
+        });
+      }
       return null;
     },
 
@@ -336,8 +429,15 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       if (r.ok) commit(r.doc);
     },
 
-    deleteRelationship: (index) =>
-      commit(edit.deleteRelationship(get().document, index), undefined, { selection: null }),
+    deleteRelationship: (index) => {
+      const { selection } = get();
+      const removedSelected = selection?.kind === "relationship" && selection.index === index;
+      commit(
+        edit.deleteRelationship(get().document, index),
+        undefined,
+        removedSelected ? { selection: null } : undefined,
+      );
+    },
 
     deleteSelection: () => {
       const { selection } = get();

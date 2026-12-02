@@ -87,6 +87,7 @@ impl AgentProcess {
         }
 
         let mut child = command.spawn()?;
+        track(child.id());
         let stdin = child.stdin.take();
         let stdout = child
             .stdout
@@ -275,34 +276,77 @@ impl Drop for AgentProcess {
         }
         kill_tree(&mut self.child);
         let _ = self.child.wait();
+        untrack(self.child.id());
+    }
+}
+
+/// 실행 중인 에이전트 프로세스(그룹) ID. 앱이 끝날 때 남은 것을 정리한다
+static ACTIVE: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+fn track(pid: u32) {
+    if let Ok(mut active) = ACTIVE.lock() {
+        active.push(pid);
+    }
+}
+
+fn untrack(pid: u32) {
+    if let Ok(mut active) = ACTIVE.lock() {
+        active.retain(|p| *p != pid);
+    }
+}
+
+/// 앱 종료 때 부른다. 아직 돌고 있는 에이전트 프로세스를 자식까지 모두 끝낸다
+pub fn kill_all_agents() {
+    let pids = ACTIVE.lock().map(|a| a.clone()).unwrap_or_default();
+    for pid in pids {
+        kill_group(pid);
     }
 }
 
 /// 에이전트와 그 자식 프로세스(어댑터가 띄운 claude 등)까지 정리한다
 fn kill_tree(child: &mut Child) {
-    let pid = child.id().to_string();
-    #[cfg(unix)]
-    {
-        // process_group(0)으로 띄웠으므로 그룹 ID = 자식 PID
-        let _ = Command::new("/bin/kill")
-            .args(["-s", "TERM", "--", &format!("-{pid}")])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
-            .args(["/PID", &pid, "/T", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
+    kill_group(child.id());
     let _ = child.kill();
+}
+
+/// 프로세스 그룹 전체를 끝낸다. 먼저 TERM으로 정리할 기회를 주고,
+/// 1초 뒤에도 남은 프로세스가 있으면 KILL로 끝낸다 (TERM을 무시하는 손자 프로세스 대비)
+#[cfg(unix)]
+pub fn kill_group(pid: u32) {
+    // process_group(0)으로 띄웠으므로 그룹 ID = 자식 PID
+    let group = format!("-{pid}");
+    let signal = |sig: &str| {
+        Command::new("/bin/kill")
+            .args(["-s", sig, "--", &group])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    if !signal("TERM") {
+        return; // 그룹이 이미 없다
+    }
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(50));
+        if !signal("0") {
+            return; // 모두 끝났다
+        }
+    }
+    signal("KILL");
+}
+
+#[cfg(windows)]
+pub fn kill_group(pid: u32) {
+    use std::os::windows::process::CommandExt;
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
 }
 
 /// `\n`까지 읽되 `limit`을 넘으면 오류. EOF면 0
@@ -336,6 +380,31 @@ fn read_line_limited(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn kill_group_ends_children_that_ignore_term() {
+        use std::os::unix::process::CommandExt;
+        // TERM을 무시하는 셸과 그 자식(sleep)
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "trap '' TERM; sleep 30 & sleep 30 & wait"])
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let group = format!("-{}", child.id());
+        let alive = || {
+            Command::new("/bin/kill")
+                .args(["-s", "0", "--", &group])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        assert!(alive());
+        kill_group(child.id());
+        let _ = child.wait();
+        assert!(!alive(), "every process in the group is gone");
+    }
+
     use super::*;
 
     #[test]
