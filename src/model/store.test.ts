@@ -79,18 +79,25 @@ describe("diagram store", () => {
     expect(state().document.layout!.member).toEqual(start);
   });
 
-  it("자동 정렬은 모든 테이블을 다시 놓고, 직접 옮긴 관계선 경로를 지우며 되돌릴 수 있다", () => {
+  it("자동 정렬은 모든 테이블을 다시 놓고, 직접 옮긴 관계선 경로를 자동 구간으로 바꾸며 되돌릴 수 있다", () => {
     state().loadDocument(sampleDoc, null);
-    state().setRelationshipRoute(0, { x: 999 });
+    state().setRelationshipRoute(0, { x: 999, from: { side: "top", offset: 0.5 } });
     const before = state().document;
     state().arrange(16 / 9);
     const { document } = state();
     expect(Object.keys(document.layout ?? {})).toHaveLength(7);
-    expect(document.relationships.every((r) => !r.route)).toBe(true);
+    // 직접 옮긴 시작점은 지우고, 꺾이는 세로 구간(x)과 부모 쪽에서 벌린 끝점(to)만 자동으로 정한다
+    for (const r of document.relationships) {
+      for (const key of Object.keys(r.route ?? {})) expect(["x", "to"]).toContain(key);
+    }
+    expect(document.relationships[0]!.route?.x).not.toBe(999);
     expect(state().notice?.lines?.[0]).toContain("관계선 1개");
     state().undo();
     expect(state().document.layout).toBe(before.layout);
-    expect(state().document.relationships[0]!.route).toEqual({ x: 999 });
+    expect(state().document.relationships[0]!.route).toEqual({
+      x: 999,
+      from: { side: "top", offset: 0.5 },
+    });
   });
 
   it("전체화면 보기에 들어가면 화면을 맞추고 관계 도구를 끈다", () => {

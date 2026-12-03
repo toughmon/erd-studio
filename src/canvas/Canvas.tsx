@@ -4,7 +4,6 @@ import {
   ConnectionMode,
   type FinalConnectionState,
   MiniMap,
-  type Node,
   type NodeChange,
   type NodeChangeset,
   Panel,
@@ -21,7 +20,7 @@ import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import { TINT_HEX } from "../lib/tints";
 import { findTable, resolveOptionality, sameName } from "../model/barker";
-import { NODE_WIDTH } from "../model/layout";
+import { pickSides } from "../model/edgeGeometry";
 import { NOTE_HEIGHT, NOTE_WIDTH, type RelationKind } from "../model/edit";
 import {
   nameModeOf,
@@ -137,15 +136,6 @@ function buildNodes(
   return notes.length > 0 ? [...tables, ...notes] : tables;
 }
 
-/** 자식·부모 카드의 상대 위치로 관계선이 붙을 쪽(L/R)을 고른다 */
-function pickSides(child: Node | undefined, parent: Node | undefined): ["L" | "R", "L" | "R"] {
-  if (!child || !parent || child.id === parent.id) return ["R", "R"];
-  const cx = child.position.x + NODE_WIDTH / 2;
-  const px = parent.position.x + NODE_WIDTH / 2;
-  if (Math.abs(cx - px) < NODE_WIDTH + 48) return ["R", "R"]; // 위아래로 겹친 경우
-  return cx < px ? ["R", "L"] : ["L", "R"];
-}
-
 function columnId(doc: ErdDocument, tableName: string, column: string | undefined): string {
   const table = findTable(doc, tableName);
   return table?.columns.find((c) => sameName(c.name, column ?? ""))?.name ?? column ?? "";
@@ -168,7 +158,13 @@ function buildEdges(
   const byId = new Map(nodes.map((n) => [n.id, n]));
   return bases.map((base, index) => {
     const { rel } = base;
-    const [childSide, parentSide] = pickSides(byId.get(rel.from.table), byId.get(rel.to.table));
+    const child = byId.get(rel.from.table);
+    const parent = byId.get(rel.to.table);
+    const [childSide, parentSide] = pickSides(
+      child?.position,
+      parent?.position,
+      !!child && child.id === parent?.id,
+    );
     const sourceHandle = `${base.sourceColumn}:${childSide}`;
     const targetHandle = `${base.targetColumn}:${parentSide}`;
     const old = prev[index];

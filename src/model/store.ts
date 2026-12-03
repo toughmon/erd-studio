@@ -6,7 +6,7 @@ import type { SourceKind } from "../bindings/SourceKind";
 import { placeAgentTables } from "./agentPlacement";
 import { sameName } from "./barker";
 import * as edit from "./edit";
-import { autoLayout, canvasAspect, withLayout } from "./layout";
+import { autoArrange, canvasAspect, routeOf, withLayout } from "./layout";
 
 export function createEmptyDocument(): ErdDocument {
   return {
@@ -452,17 +452,20 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       const doc = get().document;
       if (doc.tables.length === 0) return;
       const routed = doc.relationships.filter((r) => r.route).length;
+      // 관계선이 꺾이는 세로 구간도 함께 정해 선끼리 겹치거나 엇갈리지 않게 한다.
+      // 직접 옮긴 경로(끝점 위치 포함)는 새 배치와 맞지 않으므로 지운다
+      const arrangement = autoArrange(doc, aspect);
       commit({
         ...doc,
-        layout: autoLayout(doc, aspect),
-        relationships: routed
-          ? doc.relationships.map((r) => {
-              if (!r.route) return r;
-              const next = { ...r };
-              delete next.route;
-              return next;
-            })
-          : doc.relationships,
+        layout: arrangement.positions,
+        relationships: doc.relationships.map((r, i) => {
+          const route = routeOf(arrangement, i);
+          if (route) return { ...r, route };
+          if (!r.route) return r;
+          const next = { ...r };
+          delete next.route;
+          return next;
+        }),
       });
       set((s) => ({
         fitRequest: s.fitRequest + 1,
