@@ -3,6 +3,7 @@ import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import type { Position } from "../bindings/Position";
 import type { SourceKind } from "../bindings/SourceKind";
+import { placeAgentTables } from "./agentPlacement";
 import { sameName } from "./barker";
 import * as edit from "./edit";
 import { autoLayout, canvasAspect, withLayout } from "./layout";
@@ -105,6 +106,11 @@ type DiagramState = {
   future: ErdDocument[];
   lastEdit: { key: string; at: number } | null;
 
+  /** 에이전트가 문서를 고치는 중인지. 그동안 직접 편집은 막는다 */
+  agentBusy: boolean;
+  /** 에이전트 요청을 시작할 때의 문서 (요청 하나를 되돌리기 한 번으로 묶고, 중단 시 되돌린다) */
+  agentBase: ErdDocument | null;
+
   tool: Tool;
   relationKind: edit.RelationKind;
   /** 관계 도구에서 먼저 고른 부모 테이블 */
@@ -179,6 +185,13 @@ type DiagramState = {
   closeExport: () => void;
   openEntityInfo: (info: EntityInfo) => void;
   closeEntityInfo: () => void;
+
+  /** 에이전트 요청 시작. 지금 문서를 기준으로 삼는다 */
+  agentBegin: () => void;
+  /** 에이전트가 고친 문서를 바로 보여 준다 (Rust 검증을 통과한 문서). 새 테이블에는 자리를 준다 */
+  agentApply: (doc: ErdDocument) => void;
+  /** 에이전트 요청 끝. 바뀐 것이 있으면 되돌리기 한 번으로 남긴다. `revert`면 시작 전으로 되돌린다 */
+  agentEnd: (options: { revert: boolean; select?: string[] }) => void;
 };
 
 export function nameModeOf(doc: ErdDocument): NameMode {
@@ -254,12 +267,21 @@ const freshDocumentState = {
   entityInfo: null,
   editingNote: null as string | null,
   autoSave: null as AutoSaveStatus,
+  agentBusy: false,
+  agentBase: null as ErdDocument | null,
+};
+
+const AGENT_BUSY_NOTICE: Notice = {
+  tone: "info",
+  title: "에이전트가 수정하는 동안에는 직접 고칠 수 없습니다",
+  lines: ["끝날 때까지 기다리거나 에이전트 패널에서 중지하세요"],
 };
 
 export const useDiagramStore = create<DiagramState>()((set, get) => {
-  /** 문서를 바꾸고 되돌리기 기록을 남긴다 */
+  /** 문서를 바꾸고 되돌리기 기록을 남긴다. 에이전트가 고치는 중에는 받지 않는다 */
   const commit = (doc: ErdDocument, key?: string, extra?: Partial<DiagramState>) =>
     set((s) => {
+      if (s.agentBusy) return s.document === doc ? {} : { notice: AGENT_BUSY_NOTICE };
       const now = Date.now();
       const coalesce = !!key && s.lastEdit?.key === key && now - s.lastEdit.at < COALESCE_MS;
       return {
@@ -275,6 +297,14 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     });
 
   const notifyError = (error: string) => set({ notice: { tone: "error", title: error } });
+
+  /** 에이전트가 고치는 중이면 알리고 true. 편집 동작은 시작할 때 이것으로 막는다 */
+  const agentBusy = () => {
+    if (!get().agentBusy) return false;
+    set({ notice: AGENT_BUSY_NOTICE });
+    return true;
+  };
+  const BUSY_ERROR = "에이전트가 수정하는 중입니다";
 
   return {
     screen: "start",
@@ -354,6 +384,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
 
     undo: () =>
       set((s) => {
+        if (s.agentBusy) return { notice: AGENT_BUSY_NOTICE };
         const prev = s.past.at(-1);
         if (!prev) return {};
         const document = { ...prev, view: s.document.view };
@@ -370,6 +401,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
 
     redo: () =>
       set((s) => {
+        if (s.agentBusy) return { notice: AGENT_BUSY_NOTICE };
         const next = s.future[0];
         if (!next) return {};
         const document = { ...next, view: s.document.view };
@@ -385,6 +417,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       }),
 
     addTable: (position) => {
+      if (agentBusy()) return "";
       const r = edit.addTable(get().document, position);
       if (!r.ok) return "";
       commit(r.doc, undefined, { selection: { kind: "table", name: r.name } });
@@ -397,6 +430,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     renameTable: (from, to) => {
+      if (agentBusy()) return BUSY_ERROR;
       const r = edit.renameTable(get().document, from, to);
       if (!r.ok) return r.error;
       if (r.doc === get().document) return null;
@@ -414,6 +448,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     arrange: (aspect) => {
+      if (agentBusy()) return;
       const doc = get().document;
       if (doc.tables.length === 0) return;
       const routed = doc.relationships.filter((r) => r.route).length;
@@ -453,6 +488,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     addNote: (position) => {
+      if (agentBusy()) return "";
       const { doc, id } = edit.addNote(get().document, position);
       commit(doc, undefined, { selection: { kind: "note", id }, editingNote: id });
       return id;
@@ -485,6 +521,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     deleteTable: (name) => {
+      if (agentBusy()) return;
       const doc = get().document;
       const touching = doc.relationships.filter(
         (r) => sameName(r.from.table, name) || sameName(r.to.table, name),
@@ -503,6 +540,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     addColumn: (table) => {
+      if (agentBusy()) return null;
       const r = edit.addColumn(get().document, table);
       if (!r.ok) {
         notifyError(r.error);
@@ -513,6 +551,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     updateColumn: (table, index, patch) => {
+      if (agentBusy()) return BUSY_ERROR;
       const r = edit.updateColumn(get().document, table, index, patch);
       if (!r.ok) return r.error;
       commit(r.doc, `column:${table}:${index}:${Object.keys(patch).join(",")}`);
@@ -520,6 +559,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     moveColumn: (table, index, delta) => {
+      if (agentBusy()) return null;
       const r = edit.moveColumn(get().document, table, index, delta);
       if (!r.ok) return null;
       commit(r.doc);
@@ -527,6 +567,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     deleteColumn: (table, index) => {
+      if (agentBusy()) return;
       const r = edit.deleteColumn(get().document, table, index);
       if (!r.ok) return notifyError(r.error);
       commit(r.doc);
@@ -542,6 +583,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     connect: (parent, child) => {
+      if (agentBusy()) return BUSY_ERROR;
       const r = edit.connectTables(get().document, parent, child, get().relationKind);
       if (!r.ok) return r.error;
       commit(r.doc, undefined, {
@@ -565,6 +607,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     updateRelationship: (index, patch) => {
+      if (agentBusy()) return BUSY_ERROR;
       const r = edit.updateRelationship(get().document, index, patch);
       if (!r.ok) return r.error;
       commit(r.doc);
@@ -587,6 +630,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     deleteSelection: () => {
+      if (agentBusy()) return;
       const { selection } = get();
       if (selection?.kind === "table") get().deleteTable(selection.name);
       else if (selection?.kind === "relationship") get().deleteRelationship(selection.index);
@@ -656,5 +700,52 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     closeExport: () => set({ exportOpen: false }),
     openEntityInfo: (info) => set({ entityInfo: info }),
     closeEntityInfo: () => set({ entityInfo: null }),
+
+    agentBegin: () =>
+      set((s) => ({
+        agentBusy: true,
+        agentBase: s.document,
+        tool: "select",
+        pendingParent: null,
+        editingNote: null,
+      })),
+
+    agentApply: (doc) =>
+      set((s) => {
+        if (!s.agentBusy) return {};
+        // 보기 설정(논리·물리)은 진행 중에도 바꿀 수 있으므로 지금 값을 쓴다
+        const document = placeAgentTables({ ...doc, view: s.document.view });
+        return {
+          document,
+          dirty: !sameContent(document, s.savedDocument),
+          selection: validSelection(s.document, document, s.selection),
+        };
+      }),
+
+    agentEnd: ({ revert, select }) =>
+      set((s) => {
+        const base = s.agentBase;
+        if (!s.agentBusy || !base) return { agentBusy: false, agentBase: null };
+        const document = revert ? { ...base, view: s.document.view } : s.document;
+        const changed = !revert && document !== base;
+        const selection =
+          changed && select && select.length > 0
+            ? selectionOf(
+                select.filter((name) => document.tables.some((t) => t.name === name)),
+                [],
+              )
+            : validSelection(s.document, document, s.selection);
+        return {
+          agentBusy: false,
+          agentBase: null,
+          document,
+          past: changed ? [...s.past, base].slice(-HISTORY_LIMIT) : s.past,
+          future: changed ? [] : s.future,
+          lastEdit: null,
+          dirty: !sameContent(document, s.savedDocument),
+          selection,
+          pendingParent: validPending(document, s.pendingParent),
+        };
+      }),
   };
 });

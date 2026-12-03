@@ -45,6 +45,14 @@ pub enum AppError {
 
     #[error("변환 결과를 쓸 수 없습니다: {0}")]
     AgentOutput(String),
+
+    #[error("에이전트가 아직 이전 요청을 처리하고 있습니다")]
+    AgentBusy,
+
+    #[error(
+        "에이전트가 도구를 쓰려고 해서 중단하고 이번 변경을 되돌렸습니다 ({0}). 요청이나 문서 내용에 에이전트에게 보내는 지시문이 섞여 있지 않은지 확인하세요"
+    )]
+    AgentTool(String),
 }
 
 impl AppError {
@@ -63,6 +71,8 @@ impl AppError {
             AppError::AgentAuth => "agent_auth",
             AppError::Agent(_) => "agent",
             AppError::AgentOutput(_) => "agent_output",
+            AppError::AgentBusy => "agent_busy",
+            AppError::AgentTool(_) => "agent_tool",
         }
     }
 }

@@ -8,7 +8,6 @@ import {
   LoaderCircle,
   ShieldAlert,
   Sparkles,
-  UserRound,
   X,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
@@ -17,6 +16,7 @@ import { CROW_FOOT_CENTER, PixelCrow } from "../components/PixelCrow";
 import { CROW_COLS, CROW_ROWS } from "../components/pixelCrowSprite";
 import type { AcpStatus } from "../bindings/AcpStatus";
 import type { AgentProfile } from "../bindings/AgentProfile";
+import { loadProfileChoice, ProfilePicker, saveProfileChoice } from "../agent/profile";
 import type { SourceKind } from "../bindings/SourceKind";
 import {
   type AppError,
@@ -868,61 +868,6 @@ function detailOf(progress: AcpProgress | null): string {
     default:
       return "";
   }
-}
-
-const PROFILE_KEY = "erd-studio.agentProfile";
-
-function loadProfileChoice(): string | null {
-  try {
-    return localStorage.getItem(PROFILE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function saveProfileChoice(id: string) {
-  try {
-    localStorage.setItem(PROFILE_KEY, id);
-  } catch {
-    // 저장하지 못해도 이번 창에서는 고른 계정을 쓴다
-  }
-}
-
-function profileLabel(p: AgentProfile): string {
-  return `${p.email ?? "계정 정보 없음"} (${p.source})`;
-}
-
-/** 가져오기에 쓸 Claude Code 계정. 토큰을 다 쓰면 다른 계정으로 바꾼다 */
-function ProfilePicker({
-  profiles,
-  value,
-  disabled,
-  onChange,
-}: {
-  profiles: AgentProfile[];
-  value: AgentProfile | null;
-  disabled: boolean;
-  onChange: (id: string) => void;
-}) {
-  return (
-    <label className="ml-auto flex min-w-0 items-center gap-1.5 text-[12px] text-ink-3">
-      <UserRound size={13} aria-hidden />
-      계정
-      <select
-        value={value?.id ?? ""}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-        title={value?.organization ?? undefined}
-        className="h-7 max-w-[300px] min-w-0 truncate rounded-md border border-line bg-field px-1.5 text-ink outline-none focus:border-accent disabled:opacity-50"
-      >
-        {profiles.map((p) => (
-          <option key={p.id} value={p.id}>
-            {profileLabel(p)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
 }
 
 function ErrorBox({ error, canSwitchAccount }: { error: AppError; canSwitchAccount: boolean }) {

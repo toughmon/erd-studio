@@ -12,6 +12,7 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(acp::AcpState::default())
+        .manage(acp::chat::ChatState::default())
         .manage(documents::DocumentFiles::default())
         .manage(window_guard::UnsavedState::default())
         .on_window_event(window_guard::on_window_event)
@@ -26,6 +27,9 @@ pub fn run() {
             commands::acp_import,
             commands::acp_cancel,
             commands::acp_profiles,
+            commands::agent_chat,
+            commands::agent_chat_cancel,
+            commands::agent_chat_reset,
             window_guard::set_unsaved,
             window_guard::set_window_theme,
             window_guard::set_window_fullscreen,

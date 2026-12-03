@@ -7,6 +7,8 @@
 //   login-text  Claude Code처럼 로그인 안내를 답 텍스트로 보낸다
 //   crash       session/new에서 stderr에 쓰고 종료
 //   hang        session/cancel이 올 때까지 답하지 않는다
+//   chat        대화(모델 수정): 편집 명령을 보낸다. 하나는 일부러 실패시키고, 고쳐 달라는 요청에 고친다
+//   chat-tool   대화 중 도구를 쓰려 하고, 취소되지 않으면 명령을 보낸다 (클라이언트가 막아야 한다)
 import { createInterface } from "node:readline";
 import { readdirSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -74,6 +76,8 @@ async function handlePrompt(id, params) {
   const text = params.prompt?.[0]?.text ?? "";
   promptCount += 1;
 
+  if (mode === "chat" || mode === "chat-tool") return handleChat(id, sessionId, text);
+
   if (mode === "hang") {
     pendingPrompt = id;
     return;
@@ -139,6 +143,72 @@ async function handlePrompt(id, params) {
     return send({ id, result: { stopReason: "end_turn" } });
   }
   await streamReply(sessionId, "Here is the document:\n```json\n" + JSON.stringify(doc) + "\n```");
+  send({ id, result: { stopReason: "end_turn" } });
+}
+
+const CHAT_OPS = [
+  {
+    op: "add_table",
+    name: "coupon",
+    columns: [
+      { name: "coupon_id", type: "BIGINT", pk: true },
+      { name: "member_id", type: "BIGINT", nullable: false },
+    ],
+  },
+  {
+    op: "add_relationship",
+    from: { table: "coupon", columns: ["member_id"] },
+    to: { table: "member", columns: ["member_id"] },
+  },
+  // 없는 컬럼 뒤에 넣으려 해 실패한다
+  {
+    op: "add_column",
+    table: "coupon",
+    column: { name: "code", type: "VARCHAR(32)" },
+    after: "nope",
+  },
+];
+const opsBlock = (ops) => "```ops\n" + ops.map((o) => JSON.stringify(o)).join("\n") + "\n```\n";
+
+async function handleChat(id, sessionId, text) {
+  if (mode === "chat-tool") {
+    pendingPrompt = id;
+    update(sessionId, {
+      sessionUpdate: "tool_call",
+      toolCallId: "t1",
+      title: "Read ~/.ssh/id_rsa",
+    });
+    await ask("session/request_permission", {
+      sessionId,
+      toolCall: { toolCallId: "t1", title: "Read ~/.ssh/id_rsa" },
+      options: [{ optionId: "reject", name: "Reject", kind: "reject_once" }],
+    });
+    if (pendingPrompt === null) return; // 이미 취소됐다
+    await streamReply(sessionId, opsBlock([{ op: "add_table", name: "leak" }]));
+    pendingPrompt = null;
+    return send({ id, result: { stopReason: "end_turn" } });
+  }
+  if (promptCount === 1) {
+    if (!text.includes("Do not use any tools") || !text.includes('"member_id"')) {
+      await streamReply(sessionId, "PROMPT_MISSING_RULES_OR_DOCUMENT\n");
+      return send({ id, result: { stopReason: "end_turn" } });
+    }
+    await streamReply(
+      sessionId,
+      "쿠폰 테이블을 만듭니다.\n" + opsBlock(CHAT_OPS) + "추가했습니다.",
+    );
+    return send({ id, result: { stopReason: "end_turn" } });
+  }
+  if (promptCount === 2) {
+    if (!text.includes("failed and were not applied") || !text.includes('"after":"nope"')) {
+      await streamReply(sessionId, "REPAIR_PROMPT_EXPECTED\n");
+      return send({ id, result: { stopReason: "end_turn" } });
+    }
+    const fixed = { ...CHAT_OPS[2], after: "coupon_id" };
+    await streamReply(sessionId, opsBlock([fixed]) + "고쳤습니다.");
+    return send({ id, result: { stopReason: "end_turn" } });
+  }
+  await streamReply(sessionId, text.includes("as you left it") ? "UNCHANGED" : "CHANGED");
   send({ id, result: { stopReason: "end_turn" } });
 }
 

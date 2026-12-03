@@ -1,6 +1,8 @@
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { Minimize2, Scan } from "lucide-react";
 import { useEffect, useState } from "react";
+import { AgentPanel, useAgentDocumentReset } from "../agent/AgentPanel";
+import { useChatStore } from "../agent/chatStore";
 import { Canvas } from "../canvas/Canvas";
 import { EntityInfoLayer } from "../canvas/EntityInfoLayer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -26,6 +28,7 @@ export function App() {
   useThemeSync();
   useWindowFullscreenSync();
   useAutoSave();
+  useAgentDocumentReset();
 
   return (
     <>
@@ -47,6 +50,7 @@ export function App() {
 /** 편집 화면: 툴바 / (테이블 목록 · 캔버스 · 속성 패널) / 상태 표시줄 */
 function Editor() {
   const fullscreen = useDiagramStore((s) => s.fullscreen);
+  const agentOpen = useChatStore((s) => s.open);
   // 전체화면에서는 캔버스만 남긴다. 자리(순서)는 그대로 두어 캔버스가 다시 만들어지지 않게 한다
   return (
     <div
@@ -57,12 +61,16 @@ function Editor() {
       {fullscreen ? null : <TopBar />}
       <div
         className={`grid min-h-0 ${
-          fullscreen ? "grid-cols-[minmax(0,1fr)]" : "grid-cols-[260px_minmax(0,1fr)_320px]"
+          fullscreen
+            ? "grid-cols-[minmax(0,1fr)]"
+            : agentOpen
+              ? "grid-cols-[260px_minmax(0,1fr)_360px]"
+              : "grid-cols-[260px_minmax(0,1fr)_320px]"
         }`}
       >
         {fullscreen ? null : <TablePanel />}
         <Canvas />
-        {fullscreen ? null : <Inspector />}
+        {fullscreen ? null : agentOpen ? <AgentPanel /> : <Inspector />}
       </div>
       {fullscreen ? <FullscreenBar /> : <StatusBar />}
       <EntityInfoLayer />
@@ -163,7 +171,8 @@ function useUnsavedSync() {
 
 /**
  * ⌘/Ctrl+N 새 문서, O 열기, S 저장, ⇧S 다른 이름으로 저장, Z 되돌리기, ⇧Z·Y 다시 실행,
- * Delete/Backspace 선택 삭제, Esc 관계 도구 취소. 입력 칸 안에서는 저장 외에는 가로채지 않는다.
+ * K 에이전트 패널, Delete/Backspace 선택 삭제, Esc 관계 도구 취소.
+ * 입력 칸 안에서는 저장·에이전트 패널 외에는 가로채지 않는다.
  */
 function useGlobalShortcuts() {
   useEffect(() => {
@@ -186,6 +195,10 @@ function useGlobalShortcuts() {
         if (key === "s" && inEditor) {
           e.preventDefault();
           void saveFile(e.shiftKey);
+        } else if (key === "k" && !e.shiftKey && inEditor && !state.fullscreen) {
+          e.preventDefault();
+          const chat = useChatStore.getState();
+          chat.setOpen(!chat.open);
         } else if (key === "n" && !e.shiftKey) {
           e.preventDefault();
           newFile();

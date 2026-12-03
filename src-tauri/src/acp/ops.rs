@@ -1,0 +1,857 @@
+//! 에이전트가 보내는 편집 명령(한 줄에 JSON 하나)과 그 적용.
+//!
+//! 에이전트 대화(모델링 수정)에서는 문서 전체를 다시 받지 않고, 명령을 하나씩 받아
+//! 그 자리에서 적용한다. 화면은 적용될 때마다 바뀐 문서를 받아 그려서 실시간으로 바뀌는 것을 본다.
+//!
+//! 명령은 신뢰하지 않는 입력이다. 문서 사본에 적용한 뒤 `validate`를 통과해야만 반영하고,
+//! 실패하면 문서는 그대로 두고 이유를 돌려준다 (에이전트에게 고쳐 달라고 다시 보낸다).
+
+use serde::{Deserialize, Deserializer};
+
+use crate::model::{
+    Cardinality, Column, ErdDocument, HeaderColor, Index, Optionality, ReferentialAction,
+    Relationship, RelationshipEnd, Table,
+};
+use crate::validate::{normalize, same_name, validate};
+
+/// 필드가 없으면 `None`(그대로 둔다), `null`이면 `Some(None)`(지운다)
+fn clearable<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(
+    tag = "op",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum EditOp {
+    AddTable {
+        name: String,
+        #[serde(default)]
+        logical_name: Option<String>,
+        #[serde(default)]
+        comment: Option<String>,
+        #[serde(default)]
+        columns: Vec<Column>,
+        #[serde(default)]
+        color: Option<HeaderColor>,
+    },
+    UpdateTable {
+        table: String,
+        set: TablePatch,
+    },
+    DeleteTable {
+        table: String,
+    },
+    AddColumn {
+        table: String,
+        column: Column,
+        /// 이 컬럼 뒤에 넣는다
+        #[serde(default)]
+        after: Option<String>,
+        /// 맨 앞에 넣는다
+        #[serde(default)]
+        first: bool,
+    },
+    UpdateColumn {
+        table: String,
+        column: String,
+        set: ColumnPatch,
+    },
+    MoveColumn {
+        table: String,
+        column: String,
+        #[serde(default)]
+        after: Option<String>,
+        #[serde(default)]
+        first: bool,
+    },
+    DeleteColumn {
+        table: String,
+        column: String,
+    },
+    AddRelationship {
+        from: RelationshipEnd,
+        to: RelationshipEnd,
+        #[serde(default)]
+        cardinality: Option<Cardinality>,
+        #[serde(default)]
+        identifying: bool,
+        #[serde(default)]
+        optionality: Option<Optionality>,
+        #[serde(default)]
+        on_delete: Option<ReferentialAction>,
+        #[serde(default)]
+        on_update: Option<ReferentialAction>,
+    },
+    UpdateRelationship {
+        /// 관계를 찾는 키: 자식 테이블과 FK 컬럼
+        from: RelationshipEnd,
+        set: RelationshipPatch,
+    },
+    DeleteRelationship {
+        from: RelationshipEnd,
+    },
+    AddIndex {
+        table: String,
+        index: Index,
+    },
+    DeleteIndex {
+        table: String,
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TablePatch {
+    /// 물리명 변경. 관계·좌표도 함께 바뀐다
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub logical_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub comment: Option<Option<String>>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub color: Option<Option<HeaderColor>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ColumnPatch {
+    /// 이름 변경. 관계·인덱스도 함께 바뀐다
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub logical_name: Option<Option<String>>,
+    #[serde(default, rename = "type")]
+    pub data_type: Option<String>,
+    #[serde(default)]
+    pub pk: Option<bool>,
+    #[serde(default)]
+    pub nullable: Option<bool>,
+    #[serde(default)]
+    pub unique: Option<bool>,
+    #[serde(default)]
+    pub auto_increment: Option<bool>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub default: Option<Option<String>>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub comment: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RelationshipPatch {
+    #[serde(default)]
+    pub cardinality: Option<Cardinality>,
+    #[serde(default)]
+    pub identifying: Option<bool>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub optionality: Option<Option<Optionality>>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub on_delete: Option<Option<ReferentialAction>>,
+    #[serde(default, deserialize_with = "clearable")]
+    pub on_update: Option<Option<ReferentialAction>>,
+}
+
+/// 명령 한 줄을 읽는다
+pub fn parse(line: &str) -> Result<EditOp, String> {
+    serde_json::from_str(line).map_err(|e| format!("명령 형식이 잘못됐습니다: {e}"))
+}
+
+/// 명령을 적용한다. 성공하면 화면에 보일 한 줄 요약을, 실패하면 이유를 돌려준다.
+/// 실패하면 문서는 바뀌지 않는다
+pub fn apply(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String> {
+    let mut next = doc.clone();
+    let summary = apply_unchecked(&mut next, op)?;
+    let issues = validate(&next);
+    if let Some(first) = issues.first() {
+        let more = if issues.len() > 1 {
+            format!(" 외 {}건", issues.len() - 1)
+        } else {
+            String::new()
+        };
+        return Err(format!("{}: {}{more}", first.path, first.message));
+    }
+    normalize(&mut next);
+    *doc = next;
+    Ok(summary)
+}
+
+fn table_index(doc: &ErdDocument, name: &str) -> Result<usize, String> {
+    doc.tables
+        .iter()
+        .position(|t| same_name(&t.name, name))
+        .ok_or_else(|| format!("없는 테이블입니다: {name}"))
+}
+
+fn column_index(table: &Table, name: &str) -> Result<usize, String> {
+    table
+        .columns
+        .iter()
+        .position(|c| same_name(&c.name, name))
+        .ok_or_else(|| format!("{} 테이블에 없는 컬럼입니다: {name}", table.name))
+}
+
+fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.trim().is_empty())
+}
+
+fn same_columns(a: &[String], b: &[String]) -> bool {
+    a.len() == b.len() && a.iter().all(|x| b.iter().any(|y| same_name(x, y)))
+}
+
+/// 자식 테이블·FK 컬럼으로 관계를 찾는다
+fn relationship_index(doc: &ErdDocument, from: &RelationshipEnd) -> Result<usize, String> {
+    let found: Vec<usize> = doc
+        .relationships
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| {
+            same_name(&r.from.table, &from.table) && same_columns(&r.from.columns, &from.columns)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    match found.as_slice() {
+        [i] => Ok(*i),
+        [] => Err(format!(
+            "관계를 찾지 못했습니다: {}({})",
+            from.table,
+            from.columns.join(", ")
+        )),
+        _ => Err(format!(
+            "같은 FK 컬럼을 쓰는 관계가 여러 개입니다: {}({})",
+            from.table,
+            from.columns.join(", ")
+        )),
+    }
+}
+
+/// 컬럼을 넣을 위치
+fn insert_position(
+    table: &Table,
+    after: Option<&str>,
+    first: bool,
+    default: usize,
+) -> Result<usize, String> {
+    if first {
+        return Ok(0);
+    }
+    match after {
+        Some(after) => column_index(table, after).map(|i| i + 1),
+        None => Ok(default),
+    }
+}
+
+fn end_label(end: &RelationshipEnd) -> String {
+    format!("{}({})", end.table, end.columns.join(", "))
+}
+
+fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String> {
+    match op {
+        EditOp::AddTable {
+            name,
+            logical_name,
+            comment,
+            columns,
+            color,
+        } => {
+            if doc.tables.iter().any(|t| same_name(&t.name, name)) {
+                return Err(format!("이미 있는 테이블입니다: {name}"));
+            }
+            doc.tables.push(Table {
+                name: name.trim().to_string(),
+                logical_name: non_empty(logical_name.clone()),
+                comment: non_empty(comment.clone()),
+                columns: columns.clone(),
+                indexes: Vec::new(),
+                options: None,
+                color: *color,
+            });
+            Ok(format!("+ 테이블 {name} (컬럼 {}개)", columns.len()))
+        }
+
+        EditOp::UpdateTable { table, set } => {
+            let ti = table_index(doc, table)?;
+            let old = doc.tables[ti].name.clone();
+            let mut changed = Vec::new();
+            if let Some(new_name) = set.name.as_deref().map(str::trim)
+                && new_name != old
+            {
+                if new_name.is_empty() {
+                    return Err("테이블 이름이 비어 있습니다".to_string());
+                }
+                if doc
+                    .tables
+                    .iter()
+                    .enumerate()
+                    .any(|(i, t)| i != ti && same_name(&t.name, new_name))
+                {
+                    return Err(format!("이미 있는 테이블입니다: {new_name}"));
+                }
+                rename_table(doc, ti, new_name);
+                changed.push(format!("이름 → {new_name}"));
+            }
+            let t = &mut doc.tables[ti];
+            if let Some(v) = &set.logical_name {
+                t.logical_name = non_empty(v.clone());
+                changed.push("논리명".to_string());
+            }
+            if let Some(v) = &set.comment {
+                t.comment = non_empty(v.clone());
+                changed.push("설명".to_string());
+            }
+            if let Some(v) = set.color {
+                t.color = v;
+                changed.push("색".to_string());
+            }
+            if changed.is_empty() {
+                return Err("바꿀 항목이 없습니다".to_string());
+            }
+            Ok(format!("~ 테이블 {old}: {}", changed.join(", ")))
+        }
+
+        EditOp::DeleteTable { table } => {
+            let ti = table_index(doc, table)?;
+            let name = doc.tables.remove(ti).name;
+            let before = doc.relationships.len();
+            doc.relationships
+                .retain(|r| !same_name(&r.from.table, &name) && !same_name(&r.to.table, &name));
+            doc.layout.remove(&name);
+            let removed = before - doc.relationships.len();
+            Ok(if removed > 0 {
+                format!("- 테이블 {name} (관계 {removed}개 함께)")
+            } else {
+                format!("- 테이블 {name}")
+            })
+        }
+
+        EditOp::AddColumn {
+            table,
+            column,
+            after,
+            first,
+        } => {
+            let ti = table_index(doc, table)?;
+            let t = &mut doc.tables[ti];
+            if t.columns.iter().any(|c| same_name(&c.name, &column.name)) {
+                return Err(format!(
+                    "{} 테이블에 이미 있는 컬럼입니다: {}",
+                    t.name, column.name
+                ));
+            }
+            let at = insert_position(t, after.as_deref(), *first, t.columns.len())?;
+            let mut column = column.clone();
+            column.name = column.name.trim().to_string();
+            let label = format!("+ 컬럼 {}.{} {}", t.name, column.name, column.data_type);
+            t.columns.insert(at, column);
+            Ok(label)
+        }
+
+        EditOp::UpdateColumn { table, column, set } => {
+            let ti = table_index(doc, table)?;
+            let ci = column_index(&doc.tables[ti], column)?;
+            let table_name = doc.tables[ti].name.clone();
+            let old = doc.tables[ti].columns[ci].name.clone();
+            let mut changed = Vec::new();
+            if let Some(new_name) = set.name.as_deref().map(str::trim)
+                && new_name != old
+            {
+                if new_name.is_empty() {
+                    return Err("컬럼 이름이 비어 있습니다".to_string());
+                }
+                if doc.tables[ti]
+                    .columns
+                    .iter()
+                    .enumerate()
+                    .any(|(i, c)| i != ci && same_name(&c.name, new_name))
+                {
+                    return Err(format!(
+                        "{table_name} 테이블에 이미 있는 컬럼입니다: {new_name}"
+                    ));
+                }
+                rename_column(doc, ti, ci, new_name);
+                changed.push(format!("이름 → {new_name}"));
+            }
+            let c = &mut doc.tables[ti].columns[ci];
+            if let Some(v) = &set.logical_name {
+                c.logical_name = non_empty(v.clone());
+                changed.push("논리명".to_string());
+            }
+            if let Some(v) = &set.data_type {
+                c.data_type = v.trim().to_string();
+                changed.push(format!("타입 {}", c.data_type));
+            }
+            if let Some(v) = set.pk {
+                c.pk = v;
+                changed.push(if v { "PK" } else { "PK 해제" }.to_string());
+            }
+            if let Some(v) = set.nullable {
+                c.nullable = v;
+                changed.push(if v { "NULL 허용" } else { "NOT NULL" }.to_string());
+            }
+            if let Some(v) = set.unique {
+                c.unique = v;
+                changed.push(if v { "UNIQUE" } else { "UNIQUE 해제" }.to_string());
+            }
+            if let Some(v) = set.auto_increment {
+                c.auto_increment = v;
+                changed.push(
+                    if v {
+                        "AUTO_INCREMENT"
+                    } else {
+                        "AUTO_INCREMENT 해제"
+                    }
+                    .to_string(),
+                );
+            }
+            if let Some(v) = &set.default {
+                c.default = non_empty(v.clone());
+                changed.push("기본값".to_string());
+            }
+            if let Some(v) = &set.comment {
+                c.comment = non_empty(v.clone());
+                changed.push("설명".to_string());
+            }
+            if changed.is_empty() {
+                return Err("바꿀 항목이 없습니다".to_string());
+            }
+            Ok(format!("~ 컬럼 {table_name}.{old}: {}", changed.join(", ")))
+        }
+
+        EditOp::MoveColumn {
+            table,
+            column,
+            after,
+            first,
+        } => {
+            let ti = table_index(doc, table)?;
+            let t = &mut doc.tables[ti];
+            let ci = column_index(t, column)?;
+            if after.as_deref().is_some_and(|a| same_name(a, column)) {
+                return Err("자기 자신 뒤로는 옮길 수 없습니다".to_string());
+            }
+            let moved = t.columns.remove(ci);
+            let at = match insert_position(t, after.as_deref(), *first, t.columns.len()) {
+                Ok(at) => at,
+                Err(e) => {
+                    t.columns.insert(ci, moved);
+                    return Err(e);
+                }
+            };
+            let label = format!("~ 컬럼 순서 {}.{}", t.name, moved.name);
+            t.columns.insert(at, moved);
+            Ok(label)
+        }
+
+        EditOp::DeleteColumn { table, column } => {
+            let ti = table_index(doc, table)?;
+            let ci = column_index(&doc.tables[ti], column)?;
+            let t = &mut doc.tables[ti];
+            let name = t.columns.remove(ci).name;
+            let table_name = t.name.clone();
+            for index in &mut t.indexes {
+                index.columns.retain(|c| !same_name(c, &name));
+            }
+            t.indexes.retain(|i| !i.columns.is_empty());
+            let uses = |end: &RelationshipEnd| {
+                same_name(&end.table, &table_name)
+                    && end.columns.iter().any(|c| same_name(c, &name))
+            };
+            let before = doc.relationships.len();
+            doc.relationships.retain(|r| !uses(&r.from) && !uses(&r.to));
+            let removed = before - doc.relationships.len();
+            Ok(if removed > 0 {
+                format!("- 컬럼 {table_name}.{name} (관계 {removed}개 함께)")
+            } else {
+                format!("- 컬럼 {table_name}.{name}")
+            })
+        }
+
+        EditOp::AddRelationship {
+            from,
+            to,
+            cardinality,
+            identifying,
+            optionality,
+            on_delete,
+            on_update,
+        } => {
+            if relationship_index(doc, from).is_ok() {
+                return Err(format!("이미 있는 관계입니다: {}", end_label(from)));
+            }
+            doc.relationships.push(Relationship {
+                from: from.clone(),
+                to: to.clone(),
+                cardinality: cardinality.unwrap_or(Cardinality::ManyToOne),
+                identifying: *identifying,
+                optionality: *optionality,
+                on_delete: *on_delete,
+                on_update: *on_update,
+                route: None,
+            });
+            Ok(format!("+ 관계 {} → {}", end_label(from), end_label(to)))
+        }
+
+        EditOp::UpdateRelationship { from, set } => {
+            let ri = relationship_index(doc, from)?;
+            let r = &mut doc.relationships[ri];
+            let mut changed = Vec::new();
+            if let Some(v) = set.cardinality {
+                r.cardinality = v;
+                changed.push(
+                    match v {
+                        Cardinality::OneToOne => "1:1",
+                        Cardinality::ManyToOne => "N:1",
+                    }
+                    .to_string(),
+                );
+            }
+            if let Some(v) = set.identifying {
+                r.identifying = v;
+                changed.push(if v { "식별" } else { "비식별" }.to_string());
+            }
+            if let Some(v) = set.optionality {
+                r.optionality = v;
+                changed.push("선택성".to_string());
+            }
+            if let Some(v) = set.on_delete {
+                r.on_delete = v;
+                changed.push("ON DELETE".to_string());
+            }
+            if let Some(v) = set.on_update {
+                r.on_update = v;
+                changed.push("ON UPDATE".to_string());
+            }
+            if changed.is_empty() {
+                return Err("바꿀 항목이 없습니다".to_string());
+            }
+            Ok(format!(
+                "~ 관계 {} → {}: {}",
+                end_label(&r.from),
+                r.to.table,
+                changed.join(", ")
+            ))
+        }
+
+        EditOp::DeleteRelationship { from } => {
+            let ri = relationship_index(doc, from)?;
+            let r = doc.relationships.remove(ri);
+            Ok(format!("- 관계 {} → {}", end_label(&r.from), r.to.table))
+        }
+
+        EditOp::AddIndex { table, index } => {
+            let ti = table_index(doc, table)?;
+            let t = &mut doc.tables[ti];
+            if t.indexes.iter().any(|i| same_name(&i.name, &index.name)) {
+                return Err(format!(
+                    "{} 테이블에 이미 있는 인덱스입니다: {}",
+                    t.name, index.name
+                ));
+            }
+            t.indexes.push(index.clone());
+            Ok(format!(
+                "+ {}인덱스 {}.{} ({})",
+                if index.unique { "유니크 " } else { "" },
+                t.name,
+                index.name,
+                index.columns.join(", ")
+            ))
+        }
+
+        EditOp::DeleteIndex { table, name } => {
+            let ti = table_index(doc, table)?;
+            let t = &mut doc.tables[ti];
+            let ii = t
+                .indexes
+                .iter()
+                .position(|i| same_name(&i.name, name))
+                .ok_or_else(|| format!("{} 테이블에 없는 인덱스입니다: {name}", t.name))?;
+            let removed = t.indexes.remove(ii);
+            Ok(format!("- 인덱스 {}.{}", t.name, removed.name))
+        }
+    }
+}
+
+/// 테이블 이름을 바꾸고 관계 끝·좌표도 따라 바꾼다
+fn rename_table(doc: &mut ErdDocument, ti: usize, new_name: &str) {
+    let old = std::mem::replace(&mut doc.tables[ti].name, new_name.to_string());
+    for r in &mut doc.relationships {
+        for end in [&mut r.from, &mut r.to] {
+            if same_name(&end.table, &old) {
+                end.table = new_name.to_string();
+            }
+        }
+    }
+    if let Some(position) = doc.layout.remove(&old) {
+        doc.layout.insert(new_name.to_string(), position);
+    }
+}
+
+/// 컬럼 이름을 바꾸고 그 컬럼을 쓰는 관계 끝·인덱스도 따라 바꾼다
+fn rename_column(doc: &mut ErdDocument, ti: usize, ci: usize, new_name: &str) {
+    let table = doc.tables[ti].name.clone();
+    let old = std::mem::replace(&mut doc.tables[ti].columns[ci].name, new_name.to_string());
+    for index in &mut doc.tables[ti].indexes {
+        for c in &mut index.columns {
+            if same_name(c, &old) {
+                *c = new_name.to_string();
+            }
+        }
+    }
+    for r in &mut doc.relationships {
+        for end in [&mut r.from, &mut r.to] {
+            if same_name(&end.table, &table) {
+                for c in &mut end.columns {
+                    if same_name(c, &old) {
+                        *c = new_name.to_string();
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Position;
+
+    fn doc() -> ErdDocument {
+        let mut doc: ErdDocument = serde_json::from_str(
+            r#"{"format":"erd-schema","version":1,"tables":[
+              {"name":"member","columns":[{"name":"member_id","type":"BIGINT","pk":true,"nullable":false},{"name":"email","type":"VARCHAR(255)"}],
+               "indexes":[{"name":"ux_email","columns":["email"],"unique":true}]},
+              {"name":"orders","columns":[{"name":"order_id","type":"BIGINT","pk":true,"nullable":false},{"name":"member_id","type":"BIGINT","nullable":false}]}
+            ],"relationships":[
+              {"from":{"table":"orders","columns":["member_id"]},"to":{"table":"member","columns":["member_id"]},"cardinality":"many-to-one"}
+            ]}"#,
+        )
+        .unwrap();
+        doc.layout
+            .insert("member".to_string(), Position { x: 1.0, y: 2.0 });
+        doc
+    }
+
+    fn run(doc: &mut ErdDocument, line: &str) -> Result<String, String> {
+        apply(doc, &parse(line)?)
+    }
+
+    #[test]
+    fn adds_a_table_and_relates_it() {
+        let mut d = doc();
+        run(
+            &mut d,
+            r#"{"op":"add_table","name":"coupon","logicalName":"쿠폰","columns":[{"name":"coupon_id","type":"BIGINT","pk":true},{"name":"member_id","type":"BIGINT","nullable":false}]}"#,
+        )
+        .unwrap();
+        run(
+            &mut d,
+            r#"{"op":"add_relationship","from":{"table":"coupon","columns":["member_id"]},"to":{"table":"MEMBER","columns":["MEMBER_ID"]}}"#,
+        )
+        .unwrap();
+        let coupon = d.tables.iter().find(|t| t.name == "coupon").unwrap();
+        assert!(!coupon.columns[0].nullable, "PK는 NOT NULL로 맞춘다");
+        let rel = d.relationships.last().unwrap();
+        assert_eq!(rel.to.table, "member", "이름은 정의된 대로 맞춘다");
+        assert_eq!(rel.cardinality, Cardinality::ManyToOne);
+    }
+
+    #[test]
+    fn rejects_invalid_ops_without_changing_the_document() {
+        let mut d = doc();
+        let before = d.clone();
+        // 없는 컬럼을 가리키는 관계
+        assert!(
+            run(
+                &mut d,
+                r#"{"op":"add_relationship","from":{"table":"orders","columns":["nope"]},"to":{"table":"member","columns":["member_id"]}}"#
+            )
+            .is_err()
+        );
+        // 중복 테이블
+        assert!(run(&mut d, r#"{"op":"add_table","name":"MEMBER"}"#).is_err());
+        // 모르는 필드
+        assert!(
+            run(
+                &mut d,
+                r#"{"op":"delete_table","table":"member","force":true}"#
+            )
+            .is_err()
+        );
+        // 모르는 명령
+        assert!(run(&mut d, r#"{"op":"drop_database"}"#).is_err());
+        assert_eq!(d, before);
+    }
+
+    #[test]
+    fn renames_follow_relationships_indexes_and_layout() {
+        let mut d = doc();
+        run(
+            &mut d,
+            r#"{"op":"update_table","table":"member","set":{"name":"users","comment":"회원"}}"#,
+        )
+        .unwrap();
+        assert_eq!(d.relationships[0].to.table, "users");
+        assert!(d.layout.contains_key("users") && !d.layout.contains_key("member"));
+
+        run(
+            &mut d,
+            r#"{"op":"update_column","table":"users","column":"member_id","set":{"name":"user_id"}}"#,
+        )
+        .unwrap();
+        assert_eq!(d.relationships[0].to.columns, vec!["user_id".to_string()]);
+        run(
+            &mut d,
+            r#"{"op":"update_column","table":"users","column":"email","set":{"name":"mail","type":"VARCHAR(320)","default":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(d.tables[0].indexes[0].columns, vec!["mail".to_string()]);
+        assert_eq!(d.tables[0].columns[1].data_type, "VARCHAR(320)");
+    }
+
+    #[test]
+    fn null_clears_and_absent_keeps() {
+        let mut d = doc();
+        run(
+            &mut d,
+            r#"{"op":"update_table","table":"member","set":{"logicalName":"회원","comment":"설명"}}"#,
+        )
+        .unwrap();
+        run(
+            &mut d,
+            r#"{"op":"update_table","table":"member","set":{"comment":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(d.tables[0].logical_name.as_deref(), Some("회원"));
+        assert_eq!(d.tables[0].comment, None);
+    }
+
+    #[test]
+    fn deleting_cascades_to_relationships_and_indexes() {
+        let mut d = doc();
+        let summary = run(
+            &mut d,
+            r#"{"op":"delete_column","table":"member","column":"member_id"}"#,
+        )
+        .unwrap();
+        assert!(summary.contains("관계 1개"), "{summary}");
+        assert!(d.relationships.is_empty());
+
+        let mut d = doc();
+        run(
+            &mut d,
+            r#"{"op":"delete_column","table":"member","column":"email"}"#,
+        )
+        .unwrap();
+        assert!(d.tables[0].indexes.is_empty(), "빈 인덱스는 지운다");
+
+        let mut d = doc();
+        run(&mut d, r#"{"op":"delete_table","table":"member"}"#).unwrap();
+        assert!(d.relationships.is_empty());
+        assert!(d.layout.is_empty());
+        assert_eq!(
+            d.tables[0].columns.len(),
+            2,
+            "자식의 FK 컬럼은 남는다 (화면에서 지울 때와 같다)"
+        );
+    }
+
+    #[test]
+    fn places_and_moves_columns() {
+        let mut d = doc();
+        run(
+            &mut d,
+            r#"{"op":"add_column","table":"member","column":{"name":"name","type":"VARCHAR(50)"},"after":"member_id"}"#,
+        )
+        .unwrap();
+        run(
+            &mut d,
+            r#"{"op":"add_column","table":"member","column":{"name":"seq","type":"INT"},"first":true}"#,
+        )
+        .unwrap();
+        let names = |d: &ErdDocument| -> Vec<String> {
+            d.tables[0].columns.iter().map(|c| c.name.clone()).collect()
+        };
+        assert_eq!(names(&d), ["seq", "member_id", "name", "email"]);
+        run(
+            &mut d,
+            r#"{"op":"move_column","table":"member","column":"seq","after":"email"}"#,
+        )
+        .unwrap();
+        assert_eq!(names(&d), ["member_id", "name", "email", "seq"]);
+        assert!(
+            run(
+                &mut d,
+                r#"{"op":"move_column","table":"member","column":"seq","after":"nope"}"#
+            )
+            .is_err()
+        );
+        assert_eq!(names(&d), ["member_id", "name", "email", "seq"]);
+    }
+
+    #[test]
+    fn updates_and_deletes_relationships_by_child_columns() {
+        let mut d = doc();
+        run(
+            &mut d,
+            r#"{"op":"update_relationship","from":{"table":"ORDERS","columns":["member_id"]},"set":{"identifying":true,"onDelete":"CASCADE"}}"#,
+        )
+        .unwrap();
+        assert!(d.relationships[0].identifying);
+        assert_eq!(
+            d.relationships[0].on_delete,
+            Some(ReferentialAction::Cascade)
+        );
+        run(
+            &mut d,
+            r#"{"op":"update_relationship","from":{"table":"orders","columns":["member_id"]},"set":{"onDelete":null}}"#,
+        )
+        .unwrap();
+        assert_eq!(d.relationships[0].on_delete, None);
+        assert!(
+            run(
+                &mut d,
+                r#"{"op":"add_relationship","from":{"table":"orders","columns":["member_id"]},"to":{"table":"member","columns":["member_id"]}}"#
+            )
+            .is_err(),
+            "같은 FK의 관계는 하나만"
+        );
+        run(
+            &mut d,
+            r#"{"op":"delete_relationship","from":{"table":"orders","columns":["member_id"]}}"#,
+        )
+        .unwrap();
+        assert!(d.relationships.is_empty());
+    }
+
+    #[test]
+    fn adds_and_deletes_indexes() {
+        let mut d = doc();
+        run(
+            &mut d,
+            r#"{"op":"add_index","table":"orders","index":{"name":"ix_member","columns":["member_id"]}}"#,
+        )
+        .unwrap();
+        assert!(
+            run(
+                &mut d,
+                r#"{"op":"add_index","table":"orders","index":{"name":"ix_bad","columns":["nope"]}}"#
+            )
+            .is_err()
+        );
+        run(
+            &mut d,
+            r#"{"op":"delete_index","table":"orders","name":"IX_MEMBER"}"#,
+        )
+        .unwrap();
+        assert!(d.tables[1].indexes.is_empty());
+    }
+}

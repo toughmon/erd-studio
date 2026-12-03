@@ -331,3 +331,69 @@ describe("메모와 여러 개 선택", () => {
     expect(sel?.kind === "group" && sel.tables).not.toContain("member");
   });
 });
+
+describe("agent turns", () => {
+  beforeEach(() => {
+    useDiagramStore.setState({ screen: "start", document: createEmptyDocument(), selection: null });
+    state().loadDocument(sampleDoc, "sample-shop.erd.json", 1);
+  });
+
+  const withCoupon = (doc: ErdDocument): ErdDocument => ({
+    ...doc,
+    tables: [
+      ...doc.tables,
+      { name: "coupon", columns: [{ name: "id", type: "BIGINT", nullable: false }] },
+    ],
+  });
+
+  it("에이전트 요청 하나는 되돌리기 한 번으로 묶이고, 새 테이블에는 자리를 준다", () => {
+    const before = state().document;
+    const pastLength = state().past.length;
+    state().agentBegin();
+    // Rust가 보내는 문서에는 새 테이블의 좌표가 없다
+    const first = withCoupon({ ...before, layout: before.layout });
+    state().agentApply(first);
+    expect(state().document.layout?.coupon).toBeDefined();
+    state().agentApply({ ...first, name: "renamed" });
+    expect(state().past.length).toBe(pastLength);
+
+    state().agentEnd({ revert: false, select: ["coupon"] });
+    expect(state().agentBusy).toBe(false);
+    expect(state().past.length).toBe(pastLength + 1);
+    expect(state().selection).toEqual({ kind: "table", name: "coupon" });
+    expect(state().dirty).toBe(true);
+
+    state().undo();
+    expect(state().document.tables.some((t) => t.name === "coupon")).toBe(false);
+    expect(state().document.name).toBe(before.name);
+  });
+
+  it("진행 중에는 직접 편집을 막고, 되돌려 끝내면 시작 전 문서로 돌아간다", () => {
+    const before = state().document;
+    state().agentBegin();
+    state().agentApply(withCoupon(before));
+    expect(state().addTable({ x: 0, y: 0 })).toBe("");
+    state().deleteTable("member");
+    expect(state().document.tables.some((t) => t.name === "member")).toBe(true);
+    state().undo();
+    expect(state().document.tables.some((t) => t.name === "coupon")).toBe(true);
+
+    state().agentEnd({ revert: true });
+    expect(state().document.tables).toBe(before.tables);
+    expect(state().past.length).toBe(0);
+    expect(state().dirty).toBe(false);
+  });
+
+  it("바뀐 것 없이 끝나면 되돌리기 기록을 남기지 않는다", () => {
+    state().agentBegin();
+    state().agentEnd({ revert: false });
+    expect(state().past.length).toBe(0);
+  });
+
+  it("다른 문서를 열면 진행 중인 에이전트 결과를 받지 않는다", () => {
+    state().agentBegin();
+    state().newDocument();
+    state().agentApply(withCoupon(sampleDoc));
+    expect(state().document.tables).toHaveLength(0);
+  });
+});
