@@ -1,5 +1,6 @@
 import {
   ArrowDown,
+  Bot,
   ArrowUp,
   Check,
   ChevronDown,
@@ -26,6 +27,7 @@ import {
   isNotNull,
   resolveOptionality,
 } from "../model/barker";
+import { useChatStore } from "../agent/chatStore";
 import type { RelationshipPatch } from "../model/edit";
 import { nameModeOf, useDiagramStore } from "../model/store";
 
@@ -48,6 +50,15 @@ export function Inspector() {
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
         <Tab active={!!table} icon={<Table2 size={14} />} label="테이블 속성" />
         <Tab active={!!relationship} icon={<GitFork size={14} />} label="관계 속성" />
+        <button
+          type="button"
+          onClick={() => useChatStore.getState().setOpen(true)}
+          title="에이전트에게 말로 모델 수정 요청 (⌘K / Ctrl+K)"
+          className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-ink-2 hover:bg-hover hover:text-ink"
+        >
+          <Bot size={14} className="text-accent" aria-hidden />
+          에이전트
+        </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {table ? (

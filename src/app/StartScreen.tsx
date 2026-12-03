@@ -27,7 +27,8 @@ export function StartScreen() {
             오프라인
           </span>
           <span>
-            로컬 파일만 사용합니다. SQL·JSON 가져오기만 Claude Code를 거쳐 외부로 전송됩니다
+            로컬 파일만 사용합니다. SQL·JSON 가져오기와 에이전트 요청만 Claude Code를 거쳐 외부로
+            전송됩니다
           </span>
         </div>
 

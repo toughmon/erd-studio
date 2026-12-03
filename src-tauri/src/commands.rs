@@ -10,6 +10,7 @@ use tauri::ipc::Channel;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use ts_rs::TS;
 
+use crate::acp::chat::{self, ChatEvent, ChatOutcome, ChatRequest, ChatState};
 use crate::acp::{
     self, AcpProgress, AcpState, ImportOutcome, ImportRequest, MAX_AGENT_SOURCE_BYTES, SourceKind,
 };
@@ -449,23 +450,7 @@ pub async fn acp_import(
     let guard = state.begin()?;
     tauri::async_runtime::spawn_blocking(move || {
         // 진단용 로그는 단계와 오류만 남긴다 (원문·결과 내용은 남기지 않는다)
-        let mut launcher = acp::launcher::resolve().map_err(|e| {
-            eprintln!("[acp] 실행 방법을 찾지 못함: {e}");
-            AppError::AgentUnavailable(e)
-        })?;
-        if let Some(id) = &request.profile {
-            launcher.config_dir = match acp::profiles::config_dir_for(id) {
-                Some(None) => acp::launcher::ConfigDir::Default,
-                Some(Some(dir)) => acp::launcher::ConfigDir::Dir(dir),
-                None => {
-                    return Err(AppError::Agent(
-                        "선택한 Claude Code 계정을 찾지 못했습니다. 계정 목록을 다시 확인하세요"
-                            .to_string(),
-                    ));
-                }
-            };
-            eprintln!("[acp] 계정: {id}");
-        }
+        let launcher = acp::launcher_for(request.profile.as_deref())?;
         eprintln!(
             "[acp] 가져오기 시작: {:?}, {}바이트, {}",
             request.kind,
@@ -528,6 +513,82 @@ pub async fn acp_profiles() -> Vec<acp::profiles::AgentProfile> {
 #[tauri::command]
 pub fn acp_cancel(state: tauri::State<'_, AcpState>) -> bool {
     state.cancel()
+}
+
+/// 편집 창의 에이전트에게 모델 수정을 요청한다. 에이전트가 보내는 편집 명령은 하나씩
+/// 검증해 적용하고, 바뀐 문서를 `on_event`로 바로 보낸다 (화면이 실시간으로 바뀐다).
+/// 대화 세션은 요청 사이에 유지한다
+#[tauri::command]
+pub async fn agent_chat(
+    state: tauri::State<'_, ChatState>,
+    request: ChatRequest,
+    on_event: Channel<ChatEvent>,
+) -> Result<ChatOutcome, AppError> {
+    chat::check_request(&request)?;
+    let guard = state.begin()?;
+    let slot = state.slot();
+    tauri::async_runtime::spawn_blocking(move || {
+        // 진단용 로그는 단계와 오류만 남긴다 (요청·문서 내용은 남기지 않는다)
+        eprintln!(
+            "[agent] 요청: {}바이트, 테이블 {}개",
+            request.message.len(),
+            request.document.tables.len()
+        );
+        let (mut session, generation) = slot.take();
+        let launcher = || acp::launcher_for(request.profile.as_deref());
+        let mut emit = |event: ChatEvent| {
+            match &event {
+                ChatEvent::Text { .. } | ChatEvent::Document { .. } => {}
+                ChatEvent::Applied { .. } => {}
+                other => eprintln!("[agent] {other:?}"),
+            }
+            let _ = on_event.send(event);
+        };
+        let result = chat::run_chat(
+            &mut session,
+            &launcher,
+            &request,
+            &guard.token,
+            acp::Timeouts {
+                startup: acp::Timeouts::default().startup,
+                prompt: std::time::Duration::from_secs(10 * 60),
+            },
+            &mut emit,
+        );
+        match &result {
+            Ok(outcome) => eprintln!(
+                "[agent] 완료: 명령 {}개 적용, {}개 실패",
+                outcome.applied, outcome.rejected
+            ),
+            Err(e) => {
+                eprintln!("[agent] 실패 ({}): {e}", e.code());
+                if !chat::keeps_session(e) {
+                    session = None;
+                }
+            }
+        }
+        slot.put_back(session, generation);
+        drop(guard);
+        result
+    })
+    .await
+    .map_err(|e| AppError::Agent(e.to_string()))?
+}
+
+/// 진행 중인 에이전트 요청을 취소한다. 지금까지 적용한 변경은 남는다
+#[tauri::command]
+pub fn agent_chat_cancel(state: tauri::State<'_, ChatState>) -> bool {
+    state.cancel()
+}
+
+/// 대화를 끝낸다 (새 대화). 에이전트 프로세스를 정리한다
+#[tauri::command]
+pub async fn agent_chat_reset(state: tauri::State<'_, ChatState>) -> Result<(), AppError> {
+    let old = state.reset();
+    // 프로세스 정리에 시간이 걸릴 수 있어 화면을 막지 않게 따로 정리한다
+    tauri::async_runtime::spawn_blocking(move || drop(old))
+        .await
+        .map_err(|e| AppError::Agent(e.to_string()))
 }
 
 #[cfg(test)]

@@ -280,6 +280,7 @@ export function Canvas() {
   };
   const nameMode = nameModeOf(document);
   const connectMode = tool === "relationship";
+  const agentBusy = useDiagramStore((s) => s.agentBusy);
   const [snap, setSnap] = useState(true);
 
   // React Flow가 측정한 크기·드래그 중 위치는 로컬 노드에 두고, 문서가 바뀌면 다시 맞춘다
@@ -472,7 +473,7 @@ export function Canvas() {
         onConnectEnd={onConnectEnd}
         connectionMode={ConnectionMode.Loose}
         nodesConnectable
-        nodesDraggable={!connectMode}
+        nodesDraggable={!connectMode && !agentBusy}
         // 빈 곳을 끌면 화면 이동, 오른쪽 버튼으로 끌거나 Shift+끌면 선택 상자
         selectionMode={SelectionMode.Partial}
         selectionKeyCode="Shift"

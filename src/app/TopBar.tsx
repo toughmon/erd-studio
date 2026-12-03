@@ -1,5 +1,6 @@
 import { useReactFlow } from "@xyflow/react";
 import {
+  Bot,
   Download,
   FileText,
   FolderOpen,
@@ -18,6 +19,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import type { ReactNode } from "react";
+import { useChatStore } from "../agent/chatStore";
 import type { NameMode } from "../bindings/NameMode";
 import { AppLogo } from "../components/AppLogo";
 import { ThemeToggle } from "../components/ThemeToggle";
@@ -54,6 +56,9 @@ export function TopBar() {
   const exportImage = useExportImage();
   const { fitView } = useReactFlow();
   const nameMode = nameModeOf(document);
+  const agentOpen = useChatStore((s) => s.open);
+  const agentRunning = useChatStore((s) => s.running);
+  const setAgentOpen = useChatStore((s) => s.setOpen);
 
   return (
     <header className="flex h-11 items-center gap-3 border-b border-line bg-surface px-3">
@@ -136,6 +141,27 @@ export function TopBar() {
           title={`캔버스만 크게 보기 (${modKey}⇧F · F11, 끝내기 Esc)`}
           onClick={() => setFullscreen(true)}
         />
+        <button
+          type="button"
+          onClick={() => setAgentOpen(!agentOpen)}
+          title={`에이전트에게 말로 모델 수정 요청 (${modKey}K)`}
+          aria-label="에이전트"
+          aria-pressed={agentOpen}
+          className={`relative flex h-7 items-center gap-1.5 rounded-md border px-2 text-[12px] whitespace-nowrap ${
+            agentOpen
+              ? "border-accent bg-accent-soft font-medium text-ink"
+              : "border-line text-ink hover:bg-hover"
+          }`}
+        >
+          <Bot size={14} className="text-accent" />
+          <span className="max-[1200px]:hidden">에이전트</span>
+          {agentRunning ? (
+            <span
+              className="absolute -top-0.5 -right-0.5 size-2 animate-pulse rounded-full bg-accent"
+              aria-label="작업 중"
+            />
+          ) : null}
+        </button>
         <SecondaryButton
           icon={<Import size={14} />}
           label="가져오기"
@@ -261,7 +287,7 @@ function SecondaryButton({
     >
       {icon}
       {/* 좁은 창에서는 아이콘만 (이름은 툴팁) */}
-      <span className="max-[1560px]:hidden">{label}</span>
+      <span className="max-[1680px]:hidden">{label}</span>
     </button>
   );
 }

@@ -13,8 +13,10 @@
 //! - 에이전트 결과는 다른 외부 문서와 똑같이 `validate`를 통과해야 쓴다.
 //! - 입력 내용은 Claude Code를 거쳐 Anthropic 서버로 전송된다. 화면에서 이 사실을 알린다.
 
+pub mod chat;
 pub mod estimate;
 pub mod launcher;
+pub mod ops;
 pub mod profiles;
 pub mod prompt;
 pub mod rpc;
@@ -228,59 +230,10 @@ pub fn run_import(
     progress(AcpProgress::Starting {
         launcher: launcher.label.clone(),
     });
-    let mut agent = AgentProcess::spawn(launcher, workdir.path()).map_err(|e| {
-        AppError::AgentUnavailable(format!("{}을(를) 실행하지 못했습니다: {e}", launcher.label))
-    })?;
-    let mut ignore = |_: Inbound<'_>| None;
-
-    let init = agent
-        .request(
-            "initialize",
-            json!({
-                "protocolVersion": 1,
-                // 파일·터미널 기능을 주지 않는다
-                "clientCapabilities": {
-                    "fs": { "readTextFile": false, "writeTextFile": false },
-                    "terminal": false,
-                },
-                "clientInfo": {
-                    "name": "erd-studio",
-                    "title": "ERD Studio",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
-            }),
-            timeouts.startup,
-            cancel,
-            None,
-            &mut ignore,
-        )
-        .map_err(rpc_error)?;
-    let version = init.get("protocolVersion").and_then(Value::as_u64);
-    if version != Some(1) {
-        return Err(AppError::Agent(format!(
-            "지원하지 않는 ACP 버전입니다: {}",
-            version.map_or("없음".to_string(), |v| v.to_string())
-        )));
-    }
-    progress(AcpProgress::Connected {
-        agent: agent_label(&init),
-    });
-
-    let session = agent
-        .request(
-            "session/new",
-            json!({ "cwd": workdir.path().to_string_lossy(), "mcpServers": [] }),
-            timeouts.startup,
-            cancel,
-            None,
-            &mut ignore,
-        )
-        .map_err(rpc_error)?;
-    let session_id = session
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| AppError::Agent("에이전트가 세션 ID를 주지 않았습니다".to_string()))?
-        .to_string();
+    let (mut agent, session_id) =
+        start_session(launcher, workdir.path(), cancel, timeouts, &mut |agent| {
+            progress(AcpProgress::Connected { agent })
+        })?;
 
     let mut text = prompt::conversion_prompt(request);
     let expected_tables = estimate::expected_tables(request.kind, &request.text);
@@ -340,6 +293,90 @@ pub fn run_import(
             Err(problem) => return Err(problem.into_error()),
         }
     }
+}
+
+/// 에이전트를 실행하고 initialize → session/new까지 마친다. 연결되면 `connected`에 에이전트 이름을 알린다
+fn start_session(
+    launcher: &Launcher,
+    workdir: &Path,
+    cancel: &CancelToken,
+    timeouts: Timeouts,
+    connected: &mut dyn FnMut(String),
+) -> Result<(AgentProcess, String), AppError> {
+    let mut agent = AgentProcess::spawn(launcher, workdir).map_err(|e| {
+        AppError::AgentUnavailable(format!("{}을(를) 실행하지 못했습니다: {e}", launcher.label))
+    })?;
+    let mut ignore = |_: Inbound<'_>| None;
+
+    let init = agent
+        .request(
+            "initialize",
+            json!({
+                "protocolVersion": 1,
+                // 파일·터미널 기능을 주지 않는다
+                "clientCapabilities": {
+                    "fs": { "readTextFile": false, "writeTextFile": false },
+                    "terminal": false,
+                },
+                "clientInfo": {
+                    "name": "erd-studio",
+                    "title": "ERD Studio",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+            }),
+            timeouts.startup,
+            cancel,
+            None,
+            &mut ignore,
+        )
+        .map_err(rpc_error)?;
+    let version = init.get("protocolVersion").and_then(Value::as_u64);
+    if version != Some(1) {
+        return Err(AppError::Agent(format!(
+            "지원하지 않는 ACP 버전입니다: {}",
+            version.map_or("없음".to_string(), |v| v.to_string())
+        )));
+    }
+    connected(agent_label(&init));
+
+    let session = agent
+        .request(
+            "session/new",
+            json!({ "cwd": workdir.to_string_lossy(), "mcpServers": [] }),
+            timeouts.startup,
+            cancel,
+            None,
+            &mut ignore,
+        )
+        .map_err(rpc_error)?;
+    let session_id = session
+        .get("sessionId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| AppError::Agent("에이전트가 세션 ID를 주지 않았습니다".to_string()))?
+        .to_string();
+    Ok((agent, session_id))
+}
+
+/// 실행 방법을 찾고, 고른 Claude Code 계정(설정 폴더)을 붙인다
+pub fn launcher_for(profile: Option<&str>) -> Result<Launcher, AppError> {
+    let mut launcher = launcher::resolve().map_err(|e| {
+        eprintln!("[acp] 실행 방법을 찾지 못함: {e}");
+        AppError::AgentUnavailable(e)
+    })?;
+    if let Some(id) = profile {
+        launcher.config_dir = match profiles::config_dir_for(id) {
+            Some(None) => launcher::ConfigDir::Default,
+            Some(Some(dir)) => launcher::ConfigDir::Dir(dir),
+            None => {
+                return Err(AppError::Agent(
+                    "선택한 Claude Code 계정을 찾지 못했습니다. 계정 목록을 다시 확인하세요"
+                        .to_string(),
+                ));
+            }
+        };
+        eprintln!("[acp] 계정: {id}");
+    }
+    Ok(launcher)
 }
 
 /// 원문에 있는데 결과 문서에 없는 테이블 (대소문자 무시)

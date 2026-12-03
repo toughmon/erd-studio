@@ -7,6 +7,9 @@ import type { AcpProgress } from "../bindings/AcpProgress";
 import type { AcpStatus } from "../bindings/AcpStatus";
 import type { AgentProfile } from "../bindings/AgentProfile";
 import type { AppInfo } from "../bindings/AppInfo";
+import type { ChatEvent } from "../bindings/ChatEvent";
+import type { ChatOutcome } from "../bindings/ChatOutcome";
+import type { ChatRequest } from "../bindings/ChatRequest";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { ImportOutcome } from "../bindings/ImportOutcome";
 import type { ImportRequest } from "../bindings/ImportRequest";
@@ -153,4 +156,29 @@ export async function isWindowFullscreen(): Promise<boolean | null> {
 export async function cancelImport(): Promise<boolean> {
   if (!isTauri()) return false;
   return call<boolean>("acp_cancel");
+}
+
+/**
+ * 편집 창의 에이전트에게 모델 수정을 요청한다. 에이전트가 고친 문서는 명령을 적용할 때마다
+ * onEvent(document)로 오고 (Rust 검증 통과), 끝나면 최종 문서가 돌아온다.
+ */
+export function chatWithAgent(
+  request: ChatRequest,
+  onEvent: (event: ChatEvent) => void,
+): Promise<ChatOutcome> {
+  const channel = new Channel<ChatEvent>();
+  channel.onmessage = onEvent;
+  return call<ChatOutcome>("agent_chat", { request, onEvent: channel });
+}
+
+/** 진행 중인 에이전트 요청을 멈춘다 (지금까지 적용한 변경은 남는다) */
+export async function cancelAgentChat(): Promise<boolean> {
+  if (!isTauri()) return false;
+  return call<boolean>("agent_chat_cancel");
+}
+
+/** 에이전트 대화를 끝낸다 (새 대화). 에이전트 프로세스를 정리한다 */
+export async function resetAgentChat(): Promise<void> {
+  if (!isTauri()) return;
+  await call<void>("agent_chat_reset");
 }

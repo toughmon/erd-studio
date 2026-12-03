@@ -69,6 +69,13 @@ export function openFile(): void {
 /** 가져오기 창을 연다. 통째로 바꿀지(변경 사항이 사라지는지)는 창에서 변환을 시작할 때 묻는다 */
 export function openImport(kind: SourceKind): void {
   commitPendingInput();
+  if (useDiagramStore.getState().agentBusy) {
+    useDiagramStore.getState().showNotice({
+      tone: "info",
+      title: "에이전트가 수정하는 동안에는 가져올 수 없습니다",
+    });
+    return;
+  }
   useDiagramStore.getState().openImport(kind);
 }
 
@@ -107,7 +114,9 @@ export const AUTOSAVE_MS = 10_000;
  */
 export async function autoSave(): Promise<void> {
   const state = useDiagramStore.getState();
+  // 에이전트가 고치는 중이면 끝난 뒤에 저장한다 (중간 상태를 쓰지 않게)
   if (saving || state.screen !== "editor" || !state.dirty || state.fileHandle === null) return;
+  if (state.agentBusy) return;
   const { document, fileHandle, documentVersion } = state;
   saving = true;
   try {
