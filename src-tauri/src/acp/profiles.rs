@@ -34,7 +34,11 @@ pub struct FoundProfile {
 }
 
 pub fn list() -> Vec<FoundProfile> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    // 윈도우에는 HOME이 보통 없고 USERPROFILE에 홈 폴더가 있다
+    let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    else {
         return Vec::new();
     };
     list_in(&home)

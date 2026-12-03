@@ -15,7 +15,7 @@
 | macOS   | Xcode Command Line Tools            | `xcode-select --install`             |
 | Windows | Microsoft C++ Build Tools, WebView2 | WebView2는 Windows 10·11에 기본 포함 |
 
-macOS 설치 파일은 Mac에서만, Windows 설치 파일은 Windows에서만 만들 수 있다.
+macOS 설치 파일은 Mac에서만 만들 수 있다. Windows 설치 파일은 Windows에서 만들거나, Mac에서 `cargo-xwin`으로 교차 빌드한다 (아래 "배포" 참고).
 
 ## 명령
 
@@ -27,6 +27,38 @@ npm run tauri build    # 설치 파일 생성 → src-tauri/target/release/bundl
 npm run check          # 화면 코드 검사: lint, 타입, 테스트, 포맷
 npm run rust:check     # Rust 검사: fmt, clippy, 테스트
 cd src-tauri && cargo deny check   # Rust 의존성 취약점·라이선스 점검 (cargo install cargo-deny 필요)
+```
+
+## 배포
+
+main에 push하면 CI가 검사를 통과한 뒤 설치 파일을 만들어 GitHub Releases의 [`latest`](https://github.com/toughmon/red-studio/releases/tag/latest)에 덮어 올린다 (10~20분). `v*` 태그를 push하면 그 이름의 릴리스를 따로 만든다.
+
+팀원에게는 파일 대신 설치 명령을 준다. 명령으로 받은 파일에는 "인터넷에서 받은 파일" 표시가 붙지 않아, Apple 공증·Windows 코드 서명이 없어도 "열지 않음"·SmartScreen 경고가 뜨지 않는다. 같은 명령을 다시 실행하면 최신 버전으로 바뀐다.
+
+```bash
+# macOS (터미널)
+curl -fsSL https://raw.githubusercontent.com/toughmon/red-studio/main/scripts/install-mac.sh | bash
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/toughmon/red-studio/main/scripts/install-windows.ps1 | iex
+```
+
+이 명령은 OS의 다운로드 검사를 거치지 않으므로, 이 저장소와 main에 push할 수 있는 사람을 믿는다는 전제다. 브라우저·메신저로 DMG를 받으면 macOS에서 "열지 않음"이 뜨는데, 이때는 시스템 설정 → 개인정보 보호 및 보안 → "그래도 열기"로 연다.
+
+로컬에서 직접 만들 때:
+
+```bash
+# macOS 유니버설 DMG (인텔·애플 실리콘)
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run tauri build -- --target universal-apple-darwin --bundles dmg
+
+# Mac에서 Windows 설치 파일 (처음 한 번 MSVC 라이브러리 약 2GB를 내려받는다)
+rustup target add x86_64-pc-windows-msvc
+brew install nsis llvm lld && cargo install --locked cargo-xwin
+PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH" \
+  npm run tauri build -- --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis
 ```
 
 ## 폴더 구조
