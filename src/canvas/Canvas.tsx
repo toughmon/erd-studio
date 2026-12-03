@@ -15,7 +15,7 @@ import {
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { Grid3x3, Maximize, Minus, Plus, Waypoints, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import { TINT_HEX } from "../lib/tints";
@@ -29,6 +29,7 @@ import { EntityNode, type EntityNodeType } from "./EntityNode";
 const nodeTypes = { entity: EntityNode };
 const edgeTypes = { barker: BarkerEdge };
 const GRID = 16;
+const snapTo = (v: number) => Math.round(v / GRID) * GRID;
 
 type NodeContext = {
   selection: Selection;
@@ -204,6 +205,27 @@ export function Canvas() {
     [connect, showNotice],
   );
 
+  /**
+   * 놓은 위치를 격자에 맞춘다. 끄는 동안에는 맞추지 않아 카드가 마우스를 매끄럽게 따라온다
+   * (16px씩 건너뛰면 프레임이 끊기는 것처럼 보인다).
+   * 화살표 키는 React Flow가 1px씩 옮기므로, 격자를 켜면 한 칸(16px)씩 옮긴다
+   */
+  const settle = useCallback(
+    (id: string, position: { x: number; y: number }, dragged: boolean) => {
+      if (!snap) return position;
+      if (dragged) return { x: snapTo(position.x), y: snapTo(position.y) };
+      const from = useDiagramStore.getState().document.layout?.[id];
+      if (!from) return { x: snapTo(position.x), y: snapTo(position.y) };
+      const step = (to: number, at: number) =>
+        to === at ? snapTo(at) : snapTo(at) + Math.sign(to - at) * GRID;
+      return { x: step(position.x, from.x), y: step(position.y, from.y) };
+    },
+    [snap],
+  );
+
+  /** 끌고 있는 카드 (놓을 때만 격자에 맞추고, 화살표 키 이동과 구분하려고 기억한다) */
+  const draggingIds = useRef(new Set<string>());
+
   const onNodesChange = useCallback(
     (changes: NodeChangeset<EntityNodeType>) => {
       // 선택은 스토어가 관리하므로 select 변경은 버린다.
@@ -212,9 +234,13 @@ export function Canvas() {
       const moved: { id: string; position: { x: number; y: number } }[] = [];
       for (const c of changes) {
         if (c.type === "select") selects.push(c);
+        else if (c.type === "position" && c.dragging) {
+          draggingIds.current.add(c.id);
+        }
         // 끌기를 마쳤거나 화살표 키로 옮긴 위치 (끄는 중에는 dragging이 true)
         else if (c.type === "position" && c.dragging === false && c.position) {
-          moved.push({ id: c.id, position: c.position });
+          const dragged = draggingIds.current.delete(c.id);
+          moved.push({ id: c.id, position: settle(c.id, c.position, dragged) });
         }
       }
       for (const c of selects) changes.remove(c);
@@ -225,7 +251,7 @@ export function Canvas() {
       if (picked && state.tool === "select") state.select({ kind: "table", name: picked.id });
       for (const m of moved) state.moveTable(m.id, m.position);
     },
-    [applyChanges],
+    [applyChanges, settle],
   );
 
   // 관계선에서 카드 위치와 상관없는 부분은 문서·선택이 바뀔 때만 계산한다 (끄는 동안 재사용)
@@ -297,8 +323,7 @@ export function Canvas() {
         connectionMode={ConnectionMode.Loose}
         nodesConnectable
         nodesDraggable={!connectMode}
-        snapToGrid={snap}
-        snapGrid={[GRID, GRID]}
+        snapToGrid={false}
         minZoom={0.2}
         maxZoom={2}
         fitView
