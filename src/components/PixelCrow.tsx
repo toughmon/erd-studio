@@ -8,8 +8,8 @@ import {
 } from "./pixelCrowSprite";
 
 /** 한 프레임 길이 */
-const FRAME_MS = 110;
-/** 몇 번 뛸 때마다 한 번 눈을 깜빡일지 */
+const FRAME_MS = 95;
+/** 몇 번 날갯짓할 때마다 한 번 안광을 번뜩일지 */
 const BLINK_EVERY = 3;
 
 /** 프레임마다 색별로 한 경로로 묶어 둔다 (픽셀마다 rect를 만들지 않게) */
@@ -58,8 +58,8 @@ function paint(frame: CrowFrame): Painted {
 const FRAMES = Array.from({ length: CROW_FRAME_COUNT }, (_, i) => paint(crowFrame(i)));
 const BLINK_FRAMES = Array.from({ length: CROW_FRAME_COUNT }, (_, i) => paint(crowFrame(i, true)));
 
-/** 땅을 딛는 발의 가운데 (칸 단위, 진행 막대 위에 세울 때 쓴다) */
-export const CROW_FOOT_CENTER = 12.5;
+/** 까마귀 몸체의 기준 중심 (칸 단위, 진행 막대 위에 맞출 때 쓴다) */
+export const CROW_FOOT_CENTER = 24;
 
 function prefersReducedMotion(): boolean {
   return (
@@ -69,8 +69,8 @@ function prefersReducedMotion(): boolean {
 }
 
 /**
- * 깡충깡충 뛰는 픽셀 까마귀 (가져오기 같은 기다리는 화면에 쓴다).
- * `scale`은 한 칸의 화면 픽셀 수. 동작 줄이기 설정이면 멈춘 채로 보인다.
+ * 바람을 가르며 나는 도트 까마귀 (가져오기 같은 기다리는 화면에 쓴다).
+ * `scale`은 한 칸의 화면 픽셀 수. 동작 줄이기 설정이면 날개를 펼친 채 멈춰 보인다.
  */
 export const PixelCrow = memo(function PixelCrow({
   scale = 3,
@@ -79,7 +79,7 @@ export const PixelCrow = memo(function PixelCrow({
   label = "작업 중",
 }: {
   scale?: number;
-  /** 발밑 그림자 (막대 위에 세울 때는 끈다) */
+  /** 바닥 그림자 (막대 위에 띄울 때는 끈다) */
   shadow?: boolean;
   className?: string;
   label?: string;
@@ -94,7 +94,7 @@ export const PixelCrow = memo(function PixelCrow({
 
   const index = tick % CROW_FRAME_COUNT;
   const cycle = Math.floor(tick / CROW_FRAME_COUNT);
-  // 깡충 뛰고 내려앉아 쉬는 마지막 두 프레임에서만 깜빡인다
+  // 순항 활공 구간인 마지막 두 프레임에서만 눈을 깜빡이고 안광을 번뜩인다
   const blink = cycle % BLINK_EVERY === BLINK_EVERY - 1 && index >= CROW_FRAME_COUNT - 2;
   const frame = (blink ? BLINK_FRAMES : FRAMES)[index]!;
 

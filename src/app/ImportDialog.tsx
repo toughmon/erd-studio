@@ -691,12 +691,12 @@ function stepOf(stage: ImportProgress["stage"]): number {
   }
 }
 
-/** 진행 화면 까마귀 크기 (한 칸 = 4px) */
-const CROW_SCALE = 4;
-/** 까마귀 그림 위쪽의 빈 칸 수 (뛰어오를 자리). 말풍선은 이만큼 내려 머리 바로 위에 둔다 */
-const CROW_HEADROOM = 4;
-/** 말풍선이 차지하는 높이 (머리 위 빈 칸과 겹치는 부분을 뺀 만큼) */
-const BUBBLE_SPACE = 12;
+/** 진행 화면 까마귀 크기 (한 칸 = 3px) */
+const CROW_SCALE = 3;
+/** 말풍선과 스프라이트 맨 위 사이의 간격 (칸 수) */
+const CROW_HEADROOM = 1;
+/** 말풍선이 차지하는 높이 */
+const BUBBLE_SPACE = 24;
 
 /** 까마귀가 말풍선으로 알려 주는 지금 하는 일 */
 function crowSays(stage: ImportProgress["stage"], kind: SourceKind): string {
@@ -705,7 +705,7 @@ function crowSays(stage: ImportProgress["stage"], kind: SourceKind): string {
     case "starting":
       return "에이전트를 깨우는 중";
     case "connected":
-      return "Claude Code와 연결했어요";
+      return "Claude Code와 연결됨";
     case "requesting":
     case "thinking":
       return `${KIND_LABEL[kind]}을 읽는 중`;
@@ -754,7 +754,7 @@ export function ProgressView({
           </span>
         </div>
         <div>
-          {/* 진행 막대 위를 깡충거리며 따라가는 까마귀. 말풍선으로 지금 하는 일을 알려 준다 */}
+          {/* 진행 막대 위를 낮게 가르며 나는 까마귀. 말풍선으로 지금 하는 일을 알려 준다 */}
           <div className="relative" style={{ height: (CROW_ROWS - 1) * CROW_SCALE + BUBBLE_SPACE }}>
             <div
               className="absolute bottom-0 transition-[left] duration-500 ease-out"
