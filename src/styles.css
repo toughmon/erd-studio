@@ -300,7 +300,8 @@ textarea {
   background: var(--surface) !important;
 }
 
-/* 드래그 선택 상자 */
+/* 드래그 선택 상자 (Shift+끌기는 React Flow, 오른쪽 버튼 끌기는 직접 그린다) */
+.erd-box-select,
 .react-flow__selection {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border: 1px solid var(--accent);

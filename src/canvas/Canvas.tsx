@@ -43,8 +43,10 @@ const noteIdOf = (nodeId: string) => nodeId.slice(NOTE_PREFIX.length);
 const NOTE_MINIMAP = "#e8c547";
 /** 여러 개 고르기: ⌘(mac)·Ctrl·Shift+클릭 */
 const MULTI_SELECT_KEYS = ["Meta", "Control", "Shift"];
-/** 빈 곳을 끌 때 화면을 옮기는 마우스 버튼: 가운데(1)·오른쪽(2) */
-const PAN_BUTTONS = [1, 2];
+/** 빈 곳을 끌 때 화면을 옮기는 마우스 버튼: 왼쪽(0)·가운데(1). 오른쪽은 선택 상자 */
+const PAN_BUTTONS = [0, 1];
+/** 이만큼 움직여야 오른쪽 끌기를 선택 상자로 본다 */
+const BOX_THRESHOLD = 4;
 const edgeTypes = { barker: BarkerEdge };
 const GRID = 16;
 const snapTo = (v: number) => Math.round(v / GRID) * GRID;
@@ -203,7 +205,79 @@ export function Canvas() {
   const connect = useDiagramStore((s) => s.connect);
   const showNotice = useDiagramStore((s) => s.showNotice);
   const fitRequest = useDiagramStore((s) => s.fitRequest);
-  const { fitView } = useReactFlow();
+  const { fitView, getIntersectingNodes, screenToFlowPosition } = useReactFlow();
+  const mainRef = useRef<HTMLElement>(null);
+  /** 오른쪽 버튼 선택 상자 (main 기준 좌표) */
+  const [box, setBox] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  /**
+   * 빈 곳을 오른쪽 버튼으로 끌면 선택 상자를 그린다 (React Flow 기본 상자는 왼쪽 버튼 전용).
+   * 상자에 걸친 카드를 끄는 동안 바로 고르고, ⌘/Ctrl/Shift를 누르고 시작하면 지금 선택에 더한다
+   */
+  const onPointerDownCapture = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 2 || connectMode) return;
+    const target = e.target as Element;
+    if (!target.classList?.contains("react-flow__pane")) return;
+    const main = mainRef.current;
+    if (!main) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const state = useDiagramStore.getState();
+    const additive = e.metaKey || e.ctrlKey || e.shiftKey;
+    const base = additive ? selectedItems(state.selection) : { tables: [], notes: [] };
+    const start = { x: e.clientX, y: e.clientY };
+    let frame = 0;
+    let started = false;
+
+    const update = (x: number, y: number) => {
+      const origin = main.getBoundingClientRect();
+      setBox({
+        left: Math.min(start.x, x) - origin.left,
+        top: Math.min(start.y, y) - origin.top,
+        width: Math.abs(x - start.x),
+        height: Math.abs(y - start.y),
+      });
+      const a = screenToFlowPosition(start, { snapToGrid: false });
+      const b = screenToFlowPosition({ x, y }, { snapToGrid: false });
+      const hits = getIntersectingNodes(
+        {
+          x: Math.min(a.x, b.x),
+          y: Math.min(a.y, b.y),
+          width: Math.abs(b.x - a.x),
+          height: Math.abs(b.y - a.y),
+        },
+        true,
+      );
+      const tables = new Set(base.tables);
+      const notes = new Set(base.notes);
+      for (const n of hits) {
+        if (isNoteNode(n.id)) notes.add(noteIdOf(n.id));
+        else tables.add(n.id);
+      }
+      useDiagramStore.getState().select(selectionOf([...tables], [...notes]));
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!started && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < BOX_THRESHOLD) {
+        return;
+      }
+      started = true;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => update(ev.clientX, ev.clientY));
+    };
+    const onUp = () => {
+      cancelAnimationFrame(frame);
+      setBox(null);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
   const nameMode = nameModeOf(document);
   const connectMode = tool === "relationship";
   const [snap, setSnap] = useState(true);
@@ -364,7 +438,12 @@ export function Canvas() {
   const isEmpty = document.tables.length === 0;
 
   return (
-    <main className="relative min-h-0 bg-canvas">
+    <main
+      ref={mainRef}
+      className="relative min-h-0 bg-canvas"
+      onPointerDownCapture={onPointerDownCapture}
+      onContextMenu={(e) => e.preventDefault()}
+    >
       <ReactFlow<CanvasNode, BarkerEdgeType>
         key={documentVersion}
         nodes={nodes}
@@ -394,13 +473,11 @@ export function Canvas() {
         connectionMode={ConnectionMode.Loose}
         nodesConnectable
         nodesDraggable={!connectMode}
-        // 빈 곳을 끌면 선택 상자, 화면 이동은 Space+끌기·가운데/오른쪽 버튼 끌기
-        selectionOnDrag={!connectMode}
+        // 빈 곳을 끌면 화면 이동, 오른쪽 버튼으로 끌거나 Shift+끌면 선택 상자
         selectionMode={SelectionMode.Partial}
-        selectionKeyCode={null}
+        selectionKeyCode="Shift"
         multiSelectionKeyCode={MULTI_SELECT_KEYS}
-        panOnDrag={connectMode ? true : PAN_BUTTONS}
-        onPaneContextMenu={(e) => e.preventDefault()}
+        panOnDrag={PAN_BUTTONS}
         snapToGrid={false}
         minZoom={0.2}
         maxZoom={2}
@@ -424,6 +501,9 @@ export function Canvas() {
           className="!rounded-lg !border !border-line !bg-surface"
         />
       </ReactFlow>
+      {box ? (
+        <div className="erd-box-select pointer-events-none absolute z-10" style={box} aria-hidden />
+      ) : null}
       {isEmpty ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
           <p className="text-[13px] text-ink-2">아직 테이블이 없습니다.</p>

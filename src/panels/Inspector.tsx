@@ -88,11 +88,11 @@ function EmptyHelp() {
           선 구간은 옆으로 끌기 (더블클릭: 자동)
         </li>
         <li>
-          <b className="text-ink-2">여러 개 선택</b> — 빈 곳을 끌어 상자로 고르기, 또는 ⌘/Ctrl/Shift
-          +클릭. 고른 것을 함께 끌어 옮기기, ⌘A 전체 선택
+          <b className="text-ink-2">여러 개 선택</b> — 빈 곳을 오른쪽 버튼으로 끌기(또는
+          Shift+끌기), ⌘/Ctrl/Shift+클릭. 고른 것을 함께 끌어 옮기기, ⌘A 전체 선택
         </li>
         <li>
-          <b className="text-ink-2">화면 이동</b> — Space+끌기, 가운데·오른쪽 버튼 끌기
+          <b className="text-ink-2">화면 이동</b> — 빈 곳 끌기
         </li>
         <li>
           <b className="text-ink-2">메모</b> — 툴바 &lsquo;메모&rsquo;, 더블클릭해 고치기
