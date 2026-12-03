@@ -14,8 +14,8 @@ use crate::acp::{
     self, AcpProgress, AcpState, ImportOutcome, ImportRequest, MAX_AGENT_SOURCE_BYTES, SourceKind,
 };
 use crate::documents::{
-    DocumentFiles, file_name_of, with_document_extension, with_sql_extension, write_atomic,
-    write_document,
+    DocumentFiles, file_name_of, with_document_extension, with_extension_named, with_sql_extension,
+    write_atomic, write_document,
 };
 use crate::error::AppError;
 use crate::files::{MAX_IMPORT_BYTES, check_extension, decode_text, read_limited};
@@ -200,6 +200,93 @@ async fn confirm_replace(app: &tauri::AppHandle, path: &Path) -> Result<bool, Ap
 
 /// DDL 스크립트 상한. 화면이 만든 글이지만 크기는 제한한다
 pub const MAX_EXPORT_BYTES: usize = 20 * 1024 * 1024;
+
+/// 이미지로 내보낼 수 있는 최대 크기
+pub const MAX_IMAGE_BYTES: usize = 64 * 1024 * 1024;
+const PNG_SIGNATURE: &[u8] = &[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+
+/// 화면이 그린 다이어그램 PNG를 저장한다. 본문은 PNG 바이트 그대로(raw)이고,
+/// 기본 파일 이름은 `x-file-name` 헤더(URL 인코딩)로 받는다. 취소하면 `None`.
+#[tauri::command]
+pub async fn export_png(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<Option<String>, AppError> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(AppError::Io(std::io::Error::other(
+            "이미지 데이터가 없습니다",
+        )));
+    };
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(AppError::FileTooLarge {
+            size: bytes.len() as u64,
+            limit: MAX_IMAGE_BYTES as u64,
+        });
+    }
+    if !bytes.starts_with(PNG_SIGNATURE) {
+        return Err(AppError::Io(std::io::Error::other("PNG 이미지가 아닙니다")));
+    }
+    let bytes = bytes.clone();
+    let requested = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|v| v.to_str().ok())
+        .map(percent_decode)
+        .unwrap_or_else(|| "diagram.png".to_string());
+    let default_name: String = requested
+        .replace(['/', '\\', ':'], "_")
+        .chars()
+        .take(120)
+        .collect();
+
+    let dialog_app = app.clone();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        dialog_app
+            .dialog()
+            .file()
+            .set_title("이미지로 내보내기")
+            .add_filter("PNG 이미지", &["png"])
+            .set_file_name(default_name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| AppError::Dialog(e.to_string()))?;
+    let Some(picked) = picked else {
+        return Ok(None);
+    };
+    let picked = picked
+        .into_path()
+        .map_err(|e| AppError::Dialog(e.to_string()))?;
+    let path = with_extension_named(picked.clone(), "png");
+    if path != picked && path.exists() && !confirm_replace(&app, &path).await? {
+        return Ok(None);
+    }
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write_atomic(&target, &bytes))
+        .await
+        .map_err(|e| AppError::Io(std::io::Error::other(e)))??;
+    Ok(Some(file_name_of(&path)))
+}
+
+/// `encodeURIComponent`로 보낸 헤더 값을 되돌린다 (잘못된 값은 그대로 둔다)
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(b) = u8::from_str_radix(hex, 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
 
 /// 화면이 만든 DDL 스크립트를 .sql 파일로 저장한다.
 /// 위치는 OS 대화상자로 받는다. 저장한 파일 이름을 돌려주고, 취소하면 `None`.
@@ -445,6 +532,12 @@ pub fn acp_cancel(state: tauri::State<'_, AcpState>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn decodes_percent_encoded_file_names() {
+        assert_eq!(super::percent_decode("%EC%87%BC%ED%95%91.png"), "쇼핑.png");
+        assert_eq!(super::percent_decode("a%2Fb%zz%"), "a/b%zz%");
+    }
+
     use super::*;
 
     fn fixture(name: &str) -> std::path::PathBuf {

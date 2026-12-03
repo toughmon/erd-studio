@@ -2,7 +2,7 @@ import { useReactFlow } from "@xyflow/react";
 import { Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { tintVar } from "../lib/tints";
-import { nameModeOf, useDiagramStore } from "../model/store";
+import { nameModeOf, selectedItems, useDiagramStore } from "../model/store";
 import { useAddTable } from "../app/actions";
 
 /** 왼쪽 패널: 테이블 목록과 검색 */
@@ -72,7 +72,7 @@ export function TablePanel() {
 
       <ul className="min-h-0 flex-1 overflow-y-auto px-1.5 pb-2">
         {tables.map((table) => {
-          const active = selection?.kind === "table" && selection.name === table.name;
+          const active = selectedItems(selection).tables.includes(table.name);
           return (
             <li key={table.name}>
               <button

@@ -8,6 +8,7 @@ import type { AnchorSide } from "../bindings/AnchorSide";
 import type { EdgeAnchor } from "../bindings/EdgeAnchor";
 import type { EdgeRoute } from "../bindings/EdgeRoute";
 import type { ErdDocument } from "../bindings/ErdDocument";
+import type { Note } from "../bindings/Note";
 import type { Optionality } from "../bindings/Optionality";
 import type { Position } from "../bindings/Position";
 import type { ReferentialAction } from "../bindings/ReferentialAction";
@@ -710,4 +711,57 @@ export function setRelationshipRoute(
 
 export function deleteRelationship(doc: ErdDocument, index: number): ErdDocument {
   return { ...doc, relationships: doc.relationships.filter((_, i) => i !== index) };
+}
+
+// ───────────── 메모 ─────────────
+
+export const NOTE_WIDTH = 220;
+export const NOTE_HEIGHT = 120;
+
+export function addNote(doc: ErdDocument, position: Position): { doc: ErdDocument; id: string } {
+  const taken = new Set((doc.notes ?? []).map((n) => n.id));
+  let n = (doc.notes?.length ?? 0) + 1;
+  while (taken.has(`note-${n}`)) n += 1;
+  const id = `note-${n}`;
+  return { doc: { ...doc, notes: [...(doc.notes ?? []), { id, text: "", position }] }, id };
+}
+
+export type NotePatch = Partial<Pick<Note, "text" | "position" | "width" | "height">>;
+
+export function updateNote(doc: ErdDocument, id: string, patch: NotePatch): ErdDocument {
+  if (!doc.notes?.some((n) => n.id === id)) return doc;
+  return { ...doc, notes: doc.notes.map((n) => (n.id === id ? { ...n, ...patch } : n)) };
+}
+
+export function deleteNotes(doc: ErdDocument, ids: string[]): ErdDocument {
+  if (!doc.notes?.some((n) => ids.includes(n.id))) return doc;
+  const notes = doc.notes.filter((n) => !ids.includes(n.id));
+  const next: ErdDocument = { ...doc, notes };
+  if (notes.length === 0) delete next.notes;
+  return next;
+}
+
+/** 테이블·메모 여러 개를 한 번에 옮긴다 (함께 끌어 옮긴 경우) */
+export function moveItems(
+  doc: ErdDocument,
+  moves: { kind: "table" | "note"; id: string; position: Position }[],
+): ErdDocument {
+  const tableMoves = moves.filter((m) => m.kind === "table");
+  const noteMoves = new Map(moves.filter((m) => m.kind === "note").map((m) => [m.id, m.position]));
+  let next = doc;
+  if (tableMoves.length > 0) {
+    const layout = { ...doc.layout };
+    for (const m of tableMoves) layout[m.id] = m.position;
+    next = { ...next, layout };
+  }
+  if (noteMoves.size > 0 && next.notes) {
+    next = {
+      ...next,
+      notes: next.notes.map((n) => {
+        const position = noteMoves.get(n.id);
+        return position ? { ...n, position } : n;
+      }),
+    };
+  }
+  return next;
 }

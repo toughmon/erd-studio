@@ -79,6 +79,21 @@ export function exportSql(text: string, fileName: string): Promise<string | null
   return call<string | null>("export_sql", { text, fileName });
 }
 
+/**
+ * 다이어그램 PNG를 저장한다. 바이트는 그대로(raw) 보내고 파일 이름은 헤더로 보낸다.
+ * 저장한 파일 이름을 돌려주고, 취소하면 null
+ */
+export async function exportPng(bytes: Uint8Array, fileName: string): Promise<string | null> {
+  if (!isTauri()) throw NOT_TAURI;
+  try {
+    return await invoke<string | null>("export_png", bytes, {
+      headers: { "x-file-name": encodeURIComponent(fileName) },
+    });
+  } catch (e) {
+    throw toAppError(e);
+  }
+}
+
 /** 가져올 SQL·JSON 파일을 OS 대화상자로 고른다. 취소하면 null */
 export function pickImportFile(kind: SourceKind): Promise<PickedSource | null> {
   return call<PickedSource | null>("pick_import_file", { kind });

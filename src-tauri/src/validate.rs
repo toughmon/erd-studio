@@ -18,6 +18,7 @@ pub const MAX_RELATIONSHIPS: usize = 50_000;
 pub const MAX_NAME_CHARS: usize = 255;
 /// 논리명·설명·타입·기본값 길이 상한 (글자 수)
 pub const MAX_TEXT_CHARS: usize = 16_384;
+pub const MAX_NOTES: usize = 1_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[ts(export)]
@@ -86,6 +87,8 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
         validate_table(table, &tpath, &mut issues);
     }
 
+    validate_notes(doc, &mut issues);
+
     for (ri, rel) in doc.relationships.iter().enumerate() {
         let rpath = format!("$.relationships[{ri}]");
         for (end_name, end) in [("from", &rel.from), ("to", &rel.to)] {
@@ -137,6 +140,55 @@ fn first_duplicate(names: &[String]) -> Option<&str> {
         .iter()
         .find(|n| !seen.insert(n.to_lowercase()))
         .map(String::as_str)
+}
+
+fn validate_notes(doc: &ErdDocument, issues: &mut Vec<ValidationIssue>) {
+    if doc.notes.len() > MAX_NOTES {
+        issues.push(issue(
+            "$.notes",
+            format!(
+                "메모가 너무 많습니다: {}개 (최대 {MAX_NOTES}개)",
+                doc.notes.len()
+            ),
+        ));
+        return;
+    }
+    let mut ids = HashSet::new();
+    for (i, note) in doc.notes.iter().enumerate() {
+        let npath = format!("$.notes[{i}]");
+        if note.id.trim().is_empty() {
+            issues.push(issue(format!("{npath}.id"), "id가 비어 있습니다"));
+        } else if !ids.insert(note.id.as_str()) {
+            issues.push(issue(
+                format!("{npath}.id"),
+                format!("메모 id가 중복됩니다: {}", note.id),
+            ));
+        }
+        check_len(
+            Some(&note.id),
+            MAX_NAME_CHARS,
+            format!("{npath}.id"),
+            issues,
+        );
+        check_len(
+            Some(&note.text),
+            MAX_TEXT_CHARS,
+            format!("{npath}.text"),
+            issues,
+        );
+        let numbers = [
+            Some(note.position.x),
+            Some(note.position.y),
+            note.width,
+            note.height,
+        ];
+        if numbers.iter().flatten().any(|v| !v.is_finite()) {
+            issues.push(issue(
+                format!("{npath}.position"),
+                "좌표나 크기가 숫자가 아닙니다",
+            ));
+        }
+    }
 }
 
 fn check_len(value: Option<&str>, max: usize, path: String, issues: &mut Vec<ValidationIssue>) {
@@ -386,6 +438,24 @@ mod tests {
         let issues = validate(&doc);
         assert_eq!(paths(&issues), vec!["$.tables[3].columns[2].type"]);
         assert_eq!(issues[0].message, "값이 비어 있습니다");
+    }
+
+    #[test]
+    fn checks_notes() {
+        let mut doc = sample();
+        let note = |id: &str| crate::model::Note {
+            id: id.into(),
+            text: "메모".into(),
+            position: crate::model::Position { x: 0.0, y: 0.0 },
+            width: None,
+            height: None,
+        };
+        doc.notes = vec![note("n1"), note("n2")];
+        assert!(validate(&doc).is_empty());
+        doc.notes[1].id = "n1".into();
+        doc.notes[0].width = Some(f64::NAN);
+        let paths: Vec<String> = validate(&doc).into_iter().map(|i| i.path).collect();
+        assert_eq!(paths, vec!["$.notes[0].position", "$.notes[1].id"]);
     }
 
     #[test]

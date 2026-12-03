@@ -20,7 +20,28 @@ export function createEmptyDocument(): ErdDocument {
 export type Screen = "start" | "editor";
 
 export type Selection =
-  { kind: "table"; name: string } | { kind: "relationship"; index: number } | null;
+  | { kind: "table"; name: string }
+  | { kind: "relationship"; index: number }
+  | { kind: "note"; id: string }
+  /** 여러 개 (드래그 상자, ⌘/Ctrl+클릭). 항상 2개 이상 */
+  | { kind: "group"; tables: string[]; notes: string[] }
+  | null;
+
+/** 선택에 든 테이블·메모 */
+export function selectedItems(selection: Selection): { tables: string[]; notes: string[] } {
+  if (selection?.kind === "table") return { tables: [selection.name], notes: [] };
+  if (selection?.kind === "note") return { tables: [], notes: [selection.id] };
+  if (selection?.kind === "group") return { tables: selection.tables, notes: selection.notes };
+  return { tables: [], notes: [] };
+}
+
+/** 테이블·메모 목록을 선택으로 바꾼다 (하나면 단일 선택, 없으면 선택 없음) */
+export function selectionOf(tables: string[], notes: string[]): Selection {
+  if (tables.length + notes.length === 0) return null;
+  if (tables.length === 1 && notes.length === 0) return { kind: "table", name: tables[0]! };
+  if (notes.length === 1 && tables.length === 0) return { kind: "note", id: notes[0]! };
+  return { kind: "group", tables, notes };
+}
 
 export type Notice = {
   tone: "error" | "info";
@@ -75,6 +96,8 @@ type DiagramState = {
   exportOpen: boolean;
   /** 엔터티 정보 레이어: 보여 줄 테이블과 연 버튼의 화면 위치 */
   entityInfo: EntityInfo | null;
+  /** 바로 글을 쓰기 시작할 메모 (새로 만든 메모) */
+  editingNote: string | null;
   /** 마지막 자동 저장 결과 (상태 표시줄에 보인다. 토스트는 띄우지 않는다) */
   autoSave: AutoSaveStatus;
 
@@ -109,6 +132,15 @@ type DiagramState = {
   /** 물리명 변경. 관계·좌표도 함께 바꾼다. 실패하면 이유를 돌려준다 */
   renameTable: (from: string, to: string) => string | null;
   moveTable: (name: string, position: Position) => void;
+  /** 함께 끌어 옮긴 테이블·메모 (되돌리기 한 번) */
+  moveItems: (moves: { kind: "table" | "note"; id: string; position: Position }[]) => void;
+  addNote: (position: Position) => string;
+  updateNote: (id: string, patch: edit.NotePatch) => void;
+  setEditingNote: (id: string | null) => void;
+  /** ⌘/Ctrl+클릭: 선택에 더하거나 뺀다 */
+  toggleSelect: (item: { kind: "table" | "note"; id: string }) => void;
+  /** 테이블·메모 전체 선택 */
+  selectAll: () => void;
   /**
    * 모든 테이블을 다시 자동 배치한다. `aspect`는 캔버스의 너비/높이.
    * 직접 옮긴 관계선 경로는 새 배치와 맞지 않으므로 지운다
@@ -168,6 +200,17 @@ function validSelection(prev: ErdDocument, doc: ErdDocument, selection: Selectio
   if (selection?.kind === "table") {
     return doc.tables.some((t) => t.name === selection.name) ? selection : null;
   }
+  if (selection?.kind === "note") {
+    return doc.notes?.some((n) => n.id === selection.id) ? selection : null;
+  }
+  if (selection?.kind === "group") {
+    const tables = selection.tables.filter((name) => doc.tables.some((t) => t.name === name));
+    const notes = selection.notes.filter((id) => doc.notes?.some((n) => n.id === id));
+    if (tables.length === selection.tables.length && notes.length === selection.notes.length) {
+      return selection;
+    }
+    return selectionOf(tables, notes);
+  }
   if (selection?.kind === "relationship") {
     const rel = prev.relationships[selection.index];
     if (!rel) return null;
@@ -190,6 +233,7 @@ function sameContent(doc: ErdDocument, saved: ErdDocument | null): boolean {
     doc.tables === saved.tables &&
     doc.relationships === saved.relationships &&
     doc.layout === saved.layout &&
+    doc.notes === saved.notes &&
     doc.name === saved.name &&
     JSON.stringify(doc.view ?? null) === JSON.stringify(saved.view ?? null)
   );
@@ -208,6 +252,7 @@ const freshDocumentState = {
   tool: "select" as Tool,
   pendingParent: null,
   entityInfo: null,
+  editingNote: null as string | null,
   autoSave: null as AutoSaveStatus,
 };
 
@@ -401,6 +446,44 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     moveTable: (name, position) =>
       commit(edit.moveTable(get().document, name, position), `move:${name}`),
 
+    moveItems: (moves) => {
+      if (moves.length === 0) return;
+      const key = moves.length === 1 ? `move:${moves[0]!.id}` : undefined;
+      commit(edit.moveItems(get().document, moves), key);
+    },
+
+    addNote: (position) => {
+      const { doc, id } = edit.addNote(get().document, position);
+      commit(doc, undefined, { selection: { kind: "note", id }, editingNote: id });
+      return id;
+    },
+
+    updateNote: (id, patch) => {
+      const field = Object.keys(patch).join(",");
+      commit(edit.updateNote(get().document, id, patch), `note:${id}:${field}`);
+    },
+
+    setEditingNote: (editingNote) => set({ editingNote }),
+
+    toggleSelect: (item) => {
+      const { tables, notes } = selectedItems(get().selection);
+      const list = item.kind === "table" ? tables : notes;
+      const next = list.includes(item.id) ? list.filter((x) => x !== item.id) : [...list, item.id];
+      set({
+        selection: item.kind === "table" ? selectionOf(next, notes) : selectionOf(tables, next),
+      });
+    },
+
+    selectAll: () => {
+      const doc = get().document;
+      set({
+        selection: selectionOf(
+          doc.tables.map((t) => t.name),
+          (doc.notes ?? []).map((n) => n.id),
+        ),
+      });
+    },
+
     deleteTable: (name) => {
       const doc = get().document;
       const touching = doc.relationships.filter(
@@ -507,6 +590,29 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       const { selection } = get();
       if (selection?.kind === "table") get().deleteTable(selection.name);
       else if (selection?.kind === "relationship") get().deleteRelationship(selection.index);
+      else if (selection?.kind === "note") {
+        commit(edit.deleteNotes(get().document, [selection.id]), undefined, { selection: null });
+      } else if (selection?.kind === "group") {
+        let doc = edit.deleteNotes(get().document, selection.notes);
+        const before = doc.relationships.length;
+        for (const name of selection.tables) doc = edit.deleteTable(doc, name);
+        const removed = before - doc.relationships.length;
+        commit(doc, undefined, { selection: null });
+        const parts = [
+          selection.tables.length > 0 ? `테이블 ${selection.tables.length}개` : null,
+          selection.notes.length > 0 ? `메모 ${selection.notes.length}개` : null,
+        ].filter(Boolean);
+        set({
+          notice: {
+            tone: "info",
+            title: `${parts.join(", ")}를 지웠습니다`,
+            lines: [
+              ...(removed > 0 ? [`연결된 관계 ${removed}개도 함께 지웠습니다`] : []),
+              "되돌리려면 ⌘Z / Ctrl+Z",
+            ],
+          },
+        });
+      }
     },
 
     setTool: (tool) => set({ tool, pendingParent: null }),

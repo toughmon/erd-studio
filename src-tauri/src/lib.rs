@@ -20,6 +20,7 @@ pub fn run() {
             commands::open_document,
             commands::save_document,
             commands::export_sql,
+            commands::export_png,
             commands::pick_import_file,
             commands::acp_status,
             commands::acp_import,

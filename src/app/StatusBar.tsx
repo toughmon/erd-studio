@@ -44,6 +44,25 @@ export function StatusBar() {
           </span>
         </>
       ) : null}
+      {selection?.kind === "group" ? (
+        <>
+          <Divider />
+          <span>
+            선택:{" "}
+            {[
+              selection.tables.length > 0 ? `테이블 ${selection.tables.length}개` : null,
+              selection.notes.length > 0 ? `메모 ${selection.notes.length}개` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </span>
+        </>
+      ) : selection?.kind === "note" ? (
+        <>
+          <Divider />
+          <span>선택: 메모</span>
+        </>
+      ) : null}
       {selectedRel ? (
         <>
           <Divider />

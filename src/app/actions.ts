@@ -1,7 +1,10 @@
+import { isTauri } from "@tauri-apps/api/core";
 import { useReactFlow } from "@xyflow/react";
 import { useCallback } from "react";
 import type { SourceKind } from "../bindings/SourceKind";
-import { openDocument, saveDocument, toAppError } from "../lib/ipc";
+import { renderDiagramPng } from "../lib/exportImage";
+import { exportPng, openDocument, saveDocument, toAppError } from "../lib/ipc";
+import { NOTE_HEIGHT, NOTE_WIDTH } from "../model/edit";
 import { NODE_WIDTH } from "../model/layout";
 import { useDiagramStore } from "../model/store";
 
@@ -133,6 +136,84 @@ export function useAddTable(): () => void {
     const p = screenToFlowPosition(center);
     addTable({ x: Math.round(p.x - NODE_WIDTH / 2), y: Math.round(p.y - 40) });
   }, [addTable, screenToFlowPosition]);
+}
+
+/** 현재 보이는 캔버스 가운데에 새 메모를 넣고 바로 쓰기 시작한다 (ReactFlowProvider 안에서만 쓴다) */
+export function useAddNote(): () => void {
+  const { screenToFlowPosition } = useReactFlow();
+  const addNote = useDiagramStore((s) => s.addNote);
+  return useCallback(() => {
+    const pane = document.querySelector(".react-flow")?.getBoundingClientRect();
+    const center = pane
+      ? { x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 }
+      : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+    const p = screenToFlowPosition(center);
+    addNote({ x: Math.round(p.x - NOTE_WIDTH / 2), y: Math.round(p.y - NOTE_HEIGHT / 2) });
+  }, [addNote, screenToFlowPosition]);
+}
+
+let exportingImage = false;
+
+/**
+ * 다이어그램 전체를 PNG로 저장한다 (ReactFlowProvider 안에서만 쓴다).
+ * 선택 표시가 그림에 들어가지 않게 잠시 선택을 풀었다가 되돌린다
+ */
+export function useExportImage(): () => Promise<void> {
+  const { getNodes } = useReactFlow();
+  return useCallback(async () => {
+    if (exportingImage) return;
+    commitPendingInput();
+    const state = useDiagramStore.getState();
+    if (state.document.tables.length === 0 && !state.document.notes?.length) {
+      state.showNotice({ tone: "info", title: "이미지로 저장할 내용이 없습니다" });
+      return;
+    }
+    exportingImage = true;
+    const selection = state.selection;
+    state.select(null);
+    try {
+      await nextFrames(2);
+      const bytes = await renderDiagramPng(getNodes());
+      const name = `${baseName(state.fileName, state.document.name)}.png`;
+      if (!isTauri()) {
+        // 브라우저 미리보기: 내려받기로 대신한다
+        downloadBlob(bytes, name);
+        return;
+      }
+      const saved = await exportPng(bytes, name);
+      if (saved) state.showNotice({ tone: "info", title: `이미지로 저장했습니다: ${saved}` });
+    } catch (e) {
+      showError(e);
+    } finally {
+      exportingImage = false;
+      if (useDiagramStore.getState().selection === null) {
+        useDiagramStore.getState().select(selection);
+      }
+    }
+  }, [getNodes]);
+}
+
+function nextFrames(n: number): Promise<void> {
+  return new Promise((resolve) => {
+    const step = (left: number) =>
+      left <= 0 ? resolve() : requestAnimationFrame(() => step(left - 1));
+    step(n);
+  });
+}
+
+/** 파일 이름에서 확장자(.erd.json, .json)를 뗀 이름. 없으면 문서 이름이나 diagram */
+function baseName(fileName: string | null, docName?: string): string {
+  const fromFile = fileName?.replace(/\.erd\.json$|\.json$/i, "");
+  return (fromFile || docName || "diagram").replace(/[\\/:]/g, "_");
+}
+
+function downloadBlob(bytes: Uint8Array, name: string) {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/png" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** 입력 칸에서 누른 키인지 (단축키가 글자 입력을 가로채지 않게) */

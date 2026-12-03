@@ -3,12 +3,14 @@ import {
   Download,
   FileText,
   FolderOpen,
+  ImageDown,
   Import,
   LayoutGrid,
   Maximize2,
   MousePointer2,
   Redo2,
   Save,
+  SaveAll,
   Scan,
   SquarePlus,
   StickyNote,
@@ -21,9 +23,16 @@ import { AppLogo } from "../components/AppLogo";
 import { ThemeToggle } from "../components/ThemeToggle";
 import { canvasAspect } from "../model/layout";
 import { nameModeOf, useDiagramStore } from "../model/store";
-import { commitPendingInput, modKey, openFile, openImport, saveFile, useAddTable } from "./actions";
-
-const SOON = "다음 단계에서 지원합니다";
+import {
+  commitPendingInput,
+  modKey,
+  openFile,
+  openImport,
+  saveFile,
+  useAddNote,
+  useAddTable,
+  useExportImage,
+} from "./actions";
 
 export function TopBar() {
   const document = useDiagramStore((s) => s.document);
@@ -41,6 +50,8 @@ export function TopBar() {
   const setFullscreen = useDiagramStore((s) => s.setFullscreen);
   const hasTables = document.tables.length > 0;
   const addTable = useAddTable();
+  const addNote = useAddNote();
+  const exportImage = useExportImage();
   const { fitView } = useReactFlow();
   const nameMode = nameModeOf(document);
 
@@ -66,7 +77,12 @@ export function TopBar() {
           active={tool === "relationship"}
           onClick={() => setTool(tool === "relationship" ? "select" : "relationship")}
         />
-        <ToolButton icon={<StickyNote size={14} />} label="메모" disabledReason={SOON} />
+        <ToolButton
+          icon={<StickyNote size={14} />}
+          label="메모"
+          title="화면 가운데에 메모 추가 (더블클릭해 고치기)"
+          onClick={addNote}
+        />
       </div>
 
       <div className="flex items-center gap-0.5">
@@ -131,6 +147,19 @@ export function TopBar() {
           label="저장"
           title={`저장 (${modKey}S) · 다른 이름으로 저장 (${modKey}⇧S)`}
           onClick={() => void saveFile()}
+        />
+        <SecondaryButton
+          icon={<SaveAll size={14} />}
+          label="다른 이름으로"
+          title={`다른 이름으로 저장 (${modKey}⇧S)`}
+          onClick={() => void saveFile(true)}
+        />
+        <SecondaryButton
+          icon={<ImageDown size={14} />}
+          label="이미지"
+          title="다이어그램 전체를 PNG 이미지로 저장 (지금 테마 색 그대로)"
+          disabled={!hasTables}
+          onClick={() => void exportImage()}
         />
         <button
           type="button"

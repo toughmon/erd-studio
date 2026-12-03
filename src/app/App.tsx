@@ -199,6 +199,9 @@ function useGlobalShortcuts() {
         } else if (!editing && inEditor && key === "y") {
           e.preventDefault();
           state.redo();
+        } else if (!editing && inEditor && key === "a" && isCanvasTarget(e.target)) {
+          e.preventDefault();
+          state.selectAll();
         }
         return;
       }

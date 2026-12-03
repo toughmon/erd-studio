@@ -7,6 +7,7 @@ fn main() {
             "open_document",
             "save_document",
             "export_sql",
+            "export_png",
             "pick_import_file",
             "acp_status",
             "acp_import",

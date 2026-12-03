@@ -40,6 +40,11 @@
   --edge-active: #4f46e5;
   --edge-related: #0d9488;
   --crow-rim: transparent;
+  --note-bg: #fbf1c4;
+  --note-line: #e6d488;
+  --note-band: #efcf55;
+  --note-ink: #3b3216;
+  --note-ink-3: #8f7f4a;
 
   /* 엔티티 헤더 색 (업무 영역) */
   --tint-slate: #64748b;
@@ -83,6 +88,11 @@
   --edge-active: #818cf8;
   --edge-related: #2dd4bf;
   --crow-rim: #4b587a;
+  --note-bg: #39331f;
+  --note-line: #5a5030;
+  --note-band: #b8952e;
+  --note-ink: #f1e8c6;
+  --note-ink-3: #a8996a;
 
   --shadow-popover: 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-modal: 0 16px 32px rgba(0, 0, 0, 0.5);
@@ -267,4 +277,31 @@ textarea {
   stroke: var(--edge-active);
   stroke-width: 2;
   stroke-opacity: 1;
+}
+
+/* 메모 카드 */
+.erd-note {
+  background: var(--note-bg);
+}
+
+.react-flow__node-note {
+  border-radius: 6px;
+}
+
+.erd-note-resize-line {
+  border-color: var(--accent) !important;
+}
+
+.erd-note-resize-handle {
+  width: 8px !important;
+  height: 8px !important;
+  border-radius: 2px !important;
+  border: 1.5px solid var(--accent) !important;
+  background: var(--surface) !important;
+}
+
+/* 드래그 선택 상자 */
+.react-flow__selection {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px solid var(--accent);
 }

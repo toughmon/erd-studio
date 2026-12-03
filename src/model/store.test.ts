@@ -252,3 +252,82 @@ describe("되돌리기와 저장 상태", () => {
     expect(state().selection).toBeNull();
   });
 });
+
+describe("메모와 여러 개 선택", () => {
+  beforeEach(() => {
+    useDiagramStore.setState({ screen: "start", selection: null, past: [], future: [] });
+    state().loadDocument(sampleDoc, "sample-shop.erd.json");
+  });
+
+  it("메모를 만들면 선택되고 바로 쓰기 상태가 되며, 글과 크기를 고칠 수 있다", () => {
+    const id = state().addNote({ x: 10, y: 20 });
+    expect(state().selection).toEqual({ kind: "note", id });
+    expect(state().editingNote).toBe(id);
+    state().updateNote(id, { text: "주문 흐름 메모" });
+    state().updateNote(id, { width: 300, height: 160, position: { x: 0, y: 0 } });
+    expect(state().document.notes?.[0]).toMatchObject({
+      id,
+      text: "주문 흐름 메모",
+      width: 300,
+      height: 160,
+      position: { x: 0, y: 0 },
+    });
+    state().deleteSelection();
+    expect(state().document.notes).toBeUndefined();
+  });
+
+  it("⌘/Ctrl+클릭으로 더하고 빼며, 하나만 남으면 단일 선택이 된다", () => {
+    state().select({ kind: "table", name: "member" });
+    state().toggleSelect({ kind: "table", id: "orders" });
+    expect(state().selection).toEqual({ kind: "group", tables: ["member", "orders"], notes: [] });
+    const note = state().addNote({ x: 0, y: 0 });
+    state().select({ kind: "group", tables: ["member", "orders"], notes: [] });
+    state().toggleSelect({ kind: "note", id: note });
+    expect(state().selection).toEqual({
+      kind: "group",
+      tables: ["member", "orders"],
+      notes: [note],
+    });
+    state().toggleSelect({ kind: "table", id: "member" });
+    state().toggleSelect({ kind: "note", id: note });
+    expect(state().selection).toEqual({ kind: "table", name: "orders" });
+  });
+
+  it("함께 옮긴 카드는 되돌리기 한 번으로 돌아간다", () => {
+    const note = state().addNote({ x: 0, y: 0 });
+    const before = state().document;
+    state().moveItems([
+      { kind: "table", id: "member", position: { x: 999, y: 1 } },
+      { kind: "table", id: "orders", position: { x: 888, y: 2 } },
+      { kind: "note", id: note, position: { x: 777, y: 3 } },
+    ]);
+    expect(state().document.layout?.member).toEqual({ x: 999, y: 1 });
+    expect(state().document.notes?.[0]?.position).toEqual({ x: 777, y: 3 });
+    state().undo();
+    expect(state().document).toEqual(before);
+  });
+
+  it("여러 개를 한꺼번에 지우고 연결된 관계도 지운다", () => {
+    const note = state().addNote({ x: 0, y: 0 });
+    state().select({ kind: "group", tables: ["delivery", "payment"], notes: [note] });
+    const rels = state().document.relationships.length;
+    state().deleteSelection();
+    const doc = state().document;
+    expect(doc.tables.map((t) => t.name)).not.toContain("delivery");
+    expect(doc.tables.map((t) => t.name)).not.toContain("payment");
+    expect(doc.notes).toBeUndefined();
+    expect(doc.relationships).toHaveLength(rels - 2);
+    expect(state().selection).toBeNull();
+    state().undo();
+    expect(state().document.tables).toHaveLength(7);
+  });
+
+  it("⌘A는 테이블과 메모를 모두 고르고, 지워진 항목은 선택에서 빠진다", () => {
+    const note = state().addNote({ x: 0, y: 0 });
+    state().selectAll();
+    expect(state().selection).toMatchObject({ kind: "group", notes: [note] });
+    state().deleteTable("member");
+    const sel = state().selection;
+    expect(sel?.kind === "group" && sel.tables).not.toContain("member");
+  });
+});

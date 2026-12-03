@@ -27,6 +27,13 @@
         "null"
       ]
     },
+    "notes": {
+      "description": "캔버스 메모 (DDL과 무관한 설명용)",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/Note"
+      }
+    },
     "relationships": {
       "type": "array",
       "default": [],
@@ -240,6 +247,42 @@
       "enum": [
         "logical",
         "physical"
+      ]
+    },
+    "Note": {
+      "description": "캔버스에 붙이는 메모",
+      "type": "object",
+      "properties": {
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "id": {
+          "description": "문서 안에서 고유한 id",
+          "type": "string"
+        },
+        "position": {
+          "$ref": "#/$defs/Position"
+        },
+        "text": {
+          "type": "string",
+          "default": ""
+        },
+        "width": {
+          "description": "크기 (없으면 기본 크기)",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "id",
+        "position"
       ]
     },
     "Optionality": {

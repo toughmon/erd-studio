@@ -9,6 +9,7 @@ import {
   type NodeChangeset,
   Panel,
   ReactFlow,
+  SelectionMode,
   useNodesState,
   useReactFlow,
   useViewport,
@@ -21,12 +22,29 @@ import type { NameMode } from "../bindings/NameMode";
 import { TINT_HEX } from "../lib/tints";
 import { findTable, resolveOptionality, sameName } from "../model/barker";
 import { NODE_WIDTH } from "../model/layout";
-import type { RelationKind } from "../model/edit";
-import { nameModeOf, type Selection, useDiagramStore } from "../model/store";
+import { NOTE_HEIGHT, NOTE_WIDTH, type RelationKind } from "../model/edit";
+import {
+  nameModeOf,
+  type Selection,
+  selectedItems,
+  selectionOf,
+  useDiagramStore,
+} from "../model/store";
 import { BarkerEdge, type BarkerEdgeType } from "./BarkerEdge";
 import { EntityNode, type EntityNodeType } from "./EntityNode";
+import { NoteNode, type NoteNodeType } from "./NoteNode";
 
-const nodeTypes = { entity: EntityNode };
+const nodeTypes = { entity: EntityNode, note: NoteNode };
+type CanvasNode = EntityNodeType | NoteNodeType;
+/** 메모 카드 id 앞붙이 (테이블 이름과 겹치지 않게) */
+const NOTE_PREFIX = "note:";
+const isNoteNode = (id: string) => id.startsWith(NOTE_PREFIX);
+const noteIdOf = (nodeId: string) => nodeId.slice(NOTE_PREFIX.length);
+const NOTE_MINIMAP = "#e8c547";
+/** 여러 개 고르기: ⌘(mac)·Ctrl·Shift+클릭 */
+const MULTI_SELECT_KEYS = ["Meta", "Control", "Shift"];
+/** 빈 곳을 끌 때 화면을 옮기는 마우스 버튼: 가운데(1)·오른쪽(2) */
+const PAN_BUTTONS = [1, 2];
 const edgeTypes = { barker: BarkerEdge };
 const GRID = 16;
 const snapTo = (v: number) => Math.round(v / GRID) * GRID;
@@ -65,12 +83,14 @@ function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
 function buildNodes(
   doc: ErdDocument,
   { selection, nameMode, connectMode, pendingParent }: NodeContext,
-  prev: EntityNodeType[],
-): EntityNodeType[] {
+  prev: CanvasNode[],
+): CanvasNode[] {
   const prevById = new Map(prev.map((n) => [n.id, n]));
   const fks = foreignKeysByTable(doc);
-  return doc.tables.map((table) => {
-    const old = prevById.get(table.name);
+  const picked = selectedItems(selection);
+  const tables = doc.tables.map((table): EntityNodeType => {
+    const prevNode = prevById.get(table.name);
+    const old = prevNode?.type === "entity" ? prevNode : undefined;
     const fkColumns = (fks.get(table.name.toLowerCase()) ?? EMPTY_SET) as Set<string>;
     const pending = pendingParent === table.name;
     const data =
@@ -83,7 +103,7 @@ function buildNodes(
         ? old.data
         : { table, nameMode, fkColumns, connectMode, pending };
     const position = doc.layout?.[table.name] ?? old?.position ?? { x: 0, y: 0 };
-    const selected = selection?.kind === "table" && selection.name === table.name;
+    const selected = picked.tables.includes(table.name);
     if (
       old &&
       old.data === data &&
@@ -95,6 +115,24 @@ function buildNodes(
     }
     return { ...old, id: table.name, type: "entity", position, selected, data };
   });
+  const notes = (doc.notes ?? []).map((note): NoteNodeType => {
+    const id = NOTE_PREFIX + note.id;
+    const prevNode = prevById.get(id);
+    const old = prevNode?.type === "note" ? prevNode : undefined;
+    const selected = picked.notes.includes(note.id);
+    if (old && old.data.note === note && old.selected === selected) return old;
+    return {
+      ...old,
+      id,
+      type: "note",
+      position: note.position,
+      selected,
+      width: note.width ?? NOTE_WIDTH,
+      height: note.height ?? NOTE_HEIGHT,
+      data: { note },
+    };
+  });
+  return notes.length > 0 ? [...tables, ...notes] : tables;
 }
 
 /** 자식·부모 카드의 상대 위치로 관계선이 붙을 쪽(L/R)을 고른다 */
@@ -122,7 +160,7 @@ type EdgeBase = {
 /** 카드 위치로 관계선이 붙을 쪽을 정한다. 붙는 쪽이 그대로면 이전 객체를 써서 다시 그리지 않는다 */
 function buildEdges(
   bases: EdgeBase[],
-  nodes: EntityNodeType[],
+  nodes: CanvasNode[],
   prev: BarkerEdgeType[],
 ): BarkerEdgeType[] {
   const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -172,7 +210,7 @@ export function Canvas() {
 
   // React Flow가 측정한 크기·드래그 중 위치는 로컬 노드에 두고, 문서가 바뀌면 다시 맞춘다
   const context: NodeContext = { selection, nameMode, connectMode, pendingParent };
-  const [nodes, setNodes, applyChanges] = useNodesState<EntityNodeType>(
+  const [nodes, setNodes, applyChanges] = useNodesState<CanvasNode>(
     buildNodes(document, context, []),
   );
   const [synced, setSynced] = useState({ document, ...context });
@@ -214,7 +252,10 @@ export function Canvas() {
     (id: string, position: { x: number; y: number }, dragged: boolean) => {
       if (!snap) return position;
       if (dragged) return { x: snapTo(position.x), y: snapTo(position.y) };
-      const from = useDiagramStore.getState().document.layout?.[id];
+      const doc = useDiagramStore.getState().document;
+      const from = isNoteNode(id)
+        ? doc.notes?.find((n) => n.id === noteIdOf(id))?.position
+        : doc.layout?.[id];
       if (!from) return { x: snapTo(position.x), y: snapTo(position.y) };
       const step = (to: number, at: number) =>
         to === at ? snapTo(at) : snapTo(at) + Math.sign(to - at) * GRID;
@@ -227,11 +268,12 @@ export function Canvas() {
   const draggingIds = useRef(new Set<string>());
 
   const onNodesChange = useCallback(
-    (changes: NodeChangeset<EntityNodeType>) => {
-      // 선택은 스토어가 관리하므로 select 변경은 버린다.
-      // 키보드(Enter·Space)로 고른 경우도 여기로 오므로 "선택됨"만 스토어에 옮긴다
-      const selects: NodeChange<EntityNodeType>[] = [];
-      const moved: { id: string; position: { x: number; y: number } }[] = [];
+    (changes: NodeChangeset<CanvasNode>) => {
+      // 선택은 스토어가 관리한다. React Flow가 알려 주는 선택 변경(클릭, ⌘/Ctrl+클릭,
+      // 드래그 상자, 키보드)을 지금 선택에 더하고 빼서 스토어에 옮기고, 변경 자체는 버린다
+      const selects: NodeChange<CanvasNode>[] = [];
+      const moved: { kind: "table" | "note"; id: string; position: { x: number; y: number } }[] =
+        [];
       for (const c of changes) {
         if (c.type === "select") selects.push(c);
         else if (c.type === "position" && c.dragging) {
@@ -240,16 +282,34 @@ export function Canvas() {
         // 끌기를 마쳤거나 화살표 키로 옮긴 위치 (끄는 중에는 dragging이 true)
         else if (c.type === "position" && c.dragging === false && c.position) {
           const dragged = draggingIds.current.delete(c.id);
-          moved.push({ id: c.id, position: settle(c.id, c.position, dragged) });
+          const position = settle(c.id, c.position, dragged);
+          moved.push(
+            isNoteNode(c.id)
+              ? { kind: "note", id: noteIdOf(c.id), position }
+              : { kind: "table", id: c.id, position },
+          );
         }
       }
       for (const c of selects) changes.remove(c);
       if (!changes.isEmpty()) applyChanges(changes);
 
       const state = useDiagramStore.getState();
-      const picked = [...selects].reverse().find((c) => c.type === "select" && c.selected);
-      if (picked && state.tool === "select") state.select({ kind: "table", name: picked.id });
-      for (const m of moved) state.moveTable(m.id, m.position);
+      if (selects.length > 0 && state.tool === "select") {
+        const current = selectedItems(state.selection);
+        const tables = new Set(current.tables);
+        const notes = new Set(current.notes);
+        for (const c of selects) {
+          if (c.type !== "select") continue;
+          const [set, id] = isNoteNode(c.id) ? [notes, noteIdOf(c.id)] : [tables, c.id];
+          if (c.selected) set.add(id);
+          else set.delete(id);
+        }
+        const next = selectionOf([...tables], [...notes]);
+        // 관계선을 고른 상태에서 빈 변경만 오면 관계 선택을 지우지 않는다
+        if (next || state.selection?.kind !== "relationship") state.select(next);
+      }
+      // 함께 끌어 옮긴 카드는 되돌리기 한 번으로 묶는다
+      if (moved.length > 0) state.moveItems(moved);
     },
     [applyChanges, settle],
   );
@@ -257,7 +317,7 @@ export function Canvas() {
   // 관계선에서 카드 위치와 상관없는 부분은 문서·선택이 바뀔 때만 계산한다 (끄는 동안 재사용)
   const edgeBases = useMemo<EdgeBase[]>(() => {
     // 엔터티를 고르면 그 엔터티에 이어진 관계선을 모두 강조한다
-    const focus = selection?.kind === "table" ? selection.name : null;
+    const focus = selectedItems(selection).tables;
     return document.relationships.map((rel, index) => {
       const optionality = resolveOptionality(document, rel);
       return {
@@ -272,7 +332,7 @@ export function Canvas() {
           to: optionality.to,
           many: rel.cardinality === "many-to-one",
           identifying: !!rel.identifying,
-          related: !!focus && (sameName(rel.from.table, focus) || sameName(rel.to.table, focus)),
+          related: focus.some((t) => sameName(rel.from.table, t) || sameName(rel.to.table, t)),
         },
       };
     });
@@ -305,16 +365,27 @@ export function Canvas() {
 
   return (
     <main className="relative min-h-0 bg-canvas">
-      <ReactFlow<EntityNodeType, BarkerEdgeType>
+      <ReactFlow<CanvasNode, BarkerEdgeType>
         key={documentVersion}
         nodes={nodes}
         edges={edges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
-        onNodeClick={(_, node) =>
-          connectMode ? pickForRelationship(node.id) : select({ kind: "table", name: node.id })
-        }
+        onNodeClick={(event, node) => {
+          // 관계 도구에서는 테이블만 고른다
+          if (connectMode) {
+            if (node.type === "entity") pickForRelationship(node.id);
+            return;
+          }
+          // 여러 개를 고른 상태에서 그냥 클릭하면 그 하나만 고른다 (더하기·빼기는 onNodesChange)
+          if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+          select(
+            node.type === "note"
+              ? { kind: "note", id: noteIdOf(node.id) }
+              : { kind: "table", name: node.id },
+          );
+        }}
         onEdgeClick={(_, edge) => select({ kind: "relationship", index: Number(edge.id.slice(4)) })}
         onPaneClick={() =>
           connectMode ? useDiagramStore.setState({ pendingParent: null }) : select(null)
@@ -323,6 +394,13 @@ export function Canvas() {
         connectionMode={ConnectionMode.Loose}
         nodesConnectable
         nodesDraggable={!connectMode}
+        // 빈 곳을 끌면 선택 상자, 화면 이동은 Space+끌기·가운데/오른쪽 버튼 끌기
+        selectionOnDrag={!connectMode}
+        selectionMode={SelectionMode.Partial}
+        selectionKeyCode={null}
+        multiSelectionKeyCode={MULTI_SELECT_KEYS}
+        panOnDrag={connectMode ? true : PAN_BUTTONS}
+        onPaneContextMenu={(e) => e.preventDefault()}
         snapToGrid={false}
         minZoom={0.2}
         maxZoom={2}
@@ -337,7 +415,11 @@ export function Canvas() {
         <MiniMap
           pannable
           zoomable
-          nodeColor={(n) => TINT_HEX[(n as EntityNodeType).data.table.color ?? "slate"]}
+          nodeColor={(n) =>
+            n.type === "note"
+              ? NOTE_MINIMAP
+              : TINT_HEX[(n as EntityNodeType).data.table.color ?? "slate"]
+          }
           nodeBorderRadius={4}
           className="!rounded-lg !border !border-line !bg-surface"
         />

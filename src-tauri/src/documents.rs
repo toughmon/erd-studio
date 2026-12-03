@@ -77,9 +77,14 @@ pub fn write_document(path: &Path, document: &ErdDocument) -> Result<(), AppErro
 
 /// 확장자가 `.sql`이 아니면 붙인다 ("shop" → "shop.sql")
 pub fn with_sql_extension(path: PathBuf) -> PathBuf {
+    with_extension_named(path, "sql")
+}
+
+/// 확장자가 `ext`가 아니면 이름 끝에 붙인다 (`a.b` → `a.b.ext`)
+pub fn with_extension_named(path: PathBuf, ext: &str) -> PathBuf {
     if path
         .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("sql"))
+        .is_some_and(|e| e.eq_ignore_ascii_case(ext))
     {
         return path;
     }
@@ -87,7 +92,7 @@ pub fn with_sql_extension(path: PathBuf) -> PathBuf {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    path.with_file_name(format!("{name}.sql"))
+    path.with_file_name(format!("{name}.{ext}"))
 }
 
 /// 임시 파일에 쓴 뒤 바꿔치기한다. 쓰는 도중 실패해도 기존 파일은 그대로 남는다

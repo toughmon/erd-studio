@@ -547,6 +547,7 @@ fn check_reply(reply: &str, existing: &[ExistingTable]) -> Result<ErdDocument, P
     // 좌표·보기 설정·선 경로는 앱이 정한다
     document.layout.clear();
     document.view = None;
+    document.notes.clear();
     for relationship in &mut document.relationships {
         relationship.route = None;
     }

@@ -12,6 +12,7 @@ import {
 import { type ReactNode, useEffect, useState } from "react";
 import type { Column } from "../bindings/Column";
 import type { ErdDocument } from "../bindings/ErdDocument";
+import type { Note } from "../bindings/Note";
 import type { ReferentialAction } from "../bindings/ReferentialAction";
 import type { Relationship } from "../bindings/Relationship";
 import type { Table } from "../bindings/Table";
@@ -39,6 +40,8 @@ export function Inspector() {
       : undefined;
   const relationship =
     selection?.kind === "relationship" ? document.relationships[selection.index] : undefined;
+  const note =
+    selection?.kind === "note" ? document.notes?.find((n) => n.id === selection.id) : undefined;
 
   return (
     <aside className="flex min-h-0 min-w-0 flex-col border-l border-line bg-surface">
@@ -56,6 +59,10 @@ export function Inspector() {
             relationship={relationship}
             document={document}
           />
+        ) : note ? (
+          <NoteProperties key={note.id} note={note} />
+        ) : selection?.kind === "group" ? (
+          <GroupProperties tables={selection.tables} notes={selection.notes} />
         ) : (
           <EmptyHelp />
         )}
@@ -81,12 +88,108 @@ function EmptyHelp() {
           선 구간은 옆으로 끌기 (더블클릭: 자동)
         </li>
         <li>
+          <b className="text-ink-2">여러 개 선택</b> — 빈 곳을 끌어 상자로 고르기, 또는 ⌘/Ctrl/Shift
+          +클릭. 고른 것을 함께 끌어 옮기기, ⌘A 전체 선택
+        </li>
+        <li>
+          <b className="text-ink-2">화면 이동</b> — Space+끌기, 가운데·오른쪽 버튼 끌기
+        </li>
+        <li>
+          <b className="text-ink-2">메모</b> — 툴바 &lsquo;메모&rsquo;, 더블클릭해 고치기
+        </li>
+        <li>
           <b className="text-ink-2">삭제</b> — 선택 후 Delete 키
         </li>
         <li>
           <b className="text-ink-2">되돌리기</b> — ⌘Z / Ctrl+Z
         </li>
       </ul>
+    </div>
+  );
+}
+
+/** 메모: 글 고치기와 지우기 (카드에서 더블클릭해도 고칠 수 있다) */
+function NoteProperties({ note }: { note: Note }) {
+  const updateNote = useDiagramStore((s) => s.updateNote);
+  const deleteSelection = useDiagramStore((s) => s.deleteSelection);
+  const setDraftPending = useDiagramStore((s) => s.setDraftPending);
+  const [draft, setDraft] = useState(note.text);
+  const [synced, setSynced] = useState(note.text);
+  if (synced !== note.text) {
+    setSynced(note.text);
+    setDraft(note.text);
+  }
+  useEffect(() => () => setDraftPending(false), [setDraftPending]);
+  return (
+    <div className="space-y-3">
+      <Section title="메모">
+        <textarea
+          value={draft}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            setDraftPending(true);
+          }}
+          onBlur={() => {
+            setDraftPending(false);
+            if (draft !== note.text) updateNote(note.id, { text: draft });
+          }}
+          rows={10}
+          maxLength={16384}
+          placeholder="메모를 입력하세요"
+          aria-label="메모 내용"
+          className="w-full resize-y rounded-md border border-line bg-field px-2.5 py-2 text-[13px] leading-5 outline-none focus:border-accent"
+        />
+      </Section>
+      <button
+        type="button"
+        onClick={deleteSelection}
+        className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-danger/40 text-[13px] text-danger hover:bg-danger/10"
+      >
+        <Trash2 size={14} aria-hidden />
+        메모 삭제 <span className="text-ink-3">(Delete · 되돌리기 가능)</span>
+      </button>
+    </div>
+  );
+}
+
+/** 여러 개를 고른 경우: 무엇을 골랐는지와 한꺼번에 지우기 */
+function GroupProperties({ tables, notes }: { tables: string[]; notes: string[] }) {
+  const deleteSelection = useDiagramStore((s) => s.deleteSelection);
+  return (
+    <div className="space-y-3">
+      <Section title="여러 개 선택">
+        <p className="text-[13px] text-ink">
+          {[
+            tables.length > 0 ? `테이블 ${tables.length}개` : null,
+            notes.length > 0 ? `메모 ${notes.length}개` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+        {tables.length > 0 ? (
+          <ul className="mt-2 flex flex-wrap gap-1">
+            {tables.map((name) => (
+              <li
+                key={name}
+                className="rounded bg-field px-1.5 py-0.5 font-mono text-[11px] text-ink-2"
+              >
+                {name}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <p className="mt-3 text-[12px] leading-5 text-ink-3">
+          고른 카드 하나를 끌면 함께 옮겨집니다. ⌘/Ctrl/Shift+클릭으로 더하거나 뺄 수 있습니다.
+        </p>
+      </Section>
+      <button
+        type="button"
+        onClick={deleteSelection}
+        className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-danger/40 text-[13px] text-danger hover:bg-danger/10"
+      >
+        <Trash2 size={14} aria-hidden />
+        모두 삭제 <span className="text-ink-3">(Delete · 되돌리기 가능)</span>
+      </button>
     </div>
   );
 }
