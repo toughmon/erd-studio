@@ -231,8 +231,10 @@ function FieldLabel({ children }: { children: ReactNode }) {
   return <div className="mb-1 text-[11px] text-ink-2">{children}</div>;
 }
 
-const inputClass =
-  "h-[26px] w-full rounded-md border border-line bg-field px-2 text-[12px] outline-none focus:border-focus";
+/** 칸 공통 모양 (높이는 칸마다 정한다) */
+const fieldClass =
+  "w-full rounded-md border border-line bg-field px-2 text-[12px] outline-none focus:border-focus";
+const inputClass = `h-[26px] ${fieldClass}`;
 
 /** 입력을 마칠 때(Enter·포커스 이동) 반영하는 칸. 실패하면 원래 값으로 돌린다 */
 function CommitInput({
@@ -330,7 +332,7 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
         />
         <FieldLabel>코멘트 / 설명</FieldLabel>
         <textarea
-          className={`${inputClass} mb-2.5 h-16 resize-none py-1.5`}
+          className={`${fieldClass} mb-2.5 h-28 min-h-16 resize-y py-1.5 leading-5`}
           value={table.comment ?? ""}
           onChange={(e) => updateTable(table.name, { comment: e.target.value })}
           aria-label="테이블 코멘트"
