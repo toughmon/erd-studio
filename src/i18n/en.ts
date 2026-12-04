@@ -203,6 +203,10 @@ export const en: Messages = {
       ],
       ["Pan", "drag empty space"],
       ["Note", "‘Note’ in the toolbar, double-click to edit"],
+      [
+        "Copy and paste",
+        "⌘C / ⌘V (Ctrl+C / Ctrl+V), duplicate with ⌘D. Relationships come along",
+      ],
       ["Delete", "select, then press Delete"],
       ["Undo", "⌘Z / Ctrl+Z"],
     ],
@@ -232,6 +236,8 @@ export const en: Messages = {
     deleteIndex: "Delete index",
     none: "None",
     deleteTable: "Delete table",
+    duplicateTable: "Duplicate table",
+    duplicateTitle: "Copy its columns, indexes and relationships next to it (⌘D / Ctrl+D)",
     physical: "Physical name",
     columnPhysical: "Column physical name",
     logical: "Logical name",
@@ -318,6 +324,7 @@ export const en: Messages = {
     extraFkLine: (columns) =>
       `New FK columns: ${columns} (rename them if they play different roles, such as author and editor)`,
     mistakeUndo: "If this was a mistake, ⌘Z / Ctrl+Z",
+    copied: (what) => `Copied ${what} (paste with ⌘V / Ctrl+V)`,
     linesTidied: (n) => `Tidied ${plural(n, "relationship line")}`,
     cardsKept: "Card positions are unchanged",
     arrangeTitle: "This diagram is already laid out",

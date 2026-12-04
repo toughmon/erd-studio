@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   GitFork,
   Plus,
   Table2,
@@ -432,6 +433,15 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
         </ul>
       </Section>
 
+      <button
+        type="button"
+        onClick={() => useDiagramStore.getState().duplicateSelection()}
+        title={ti.duplicateTitle}
+        className="mb-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-line text-[12px] text-ink-2 hover:bg-hover hover:text-ink"
+      >
+        <Copy size={14} aria-hidden />
+        {ti.duplicateTable}
+      </button>
       <DangerButton label={ti.deleteTable} onClick={() => deleteTable(table.name)} />
     </>
   );

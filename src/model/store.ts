@@ -9,6 +9,7 @@ import { tr } from "../i18n";
 import * as edit from "./edit";
 import { autoArrange, canvasAspect, routeOf, withLayout } from "./layout";
 import { withTidyLines } from "./tidyLines";
+import { type Clip, copyItems, pasteItems } from "./clipboard";
 
 export function createEmptyDocument(): ErdDocument {
   return {
@@ -153,6 +154,12 @@ type DiagramState = {
   toggleSelect: (item: { kind: "table" | "note"; id: string }) => void;
   /** 테이블·메모 전체 선택 */
   selectAll: () => void;
+  /** 고른 테이블·메모를 앱 안 클립보드에 복사한다 */
+  copySelection: () => void;
+  /** 클립보드의 테이블·메모를 붙여 넣고 고른다 */
+  paste: () => void;
+  /** 고른 테이블·메모를 바로 옆에 복제한다 */
+  duplicateSelection: () => void;
   /**
    * 모든 테이블을 다시 자동 배치한다. `aspect`는 캔버스의 너비/높이.
    * 직접 옮긴 관계선 경로는 새 배치와 맞지 않으므로 지운다
@@ -287,6 +294,10 @@ function agentBusyNotice(): Notice {
   const t = tr().notices;
   return { tone: "info", title: t.agentBusyTitle, lines: [t.agentBusyLine] };
 }
+
+/** 앱 안 클립보드 (문서를 바꿔도 남는다). 같은 것을 여러 번 붙여 넣으면 점점 비켜 놓는다 */
+let clip: Clip | null = null;
+let pasteTimes = 0;
 
 export const useDiagramStore = create<DiagramState>()((set, get) => {
   /** 문서를 바꾸고 되돌리기 기록을 남긴다. 에이전트가 고치는 중에는 받지 않는다 */
@@ -533,6 +544,36 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       set({
         selection: item.kind === "table" ? selectionOf(next, notes) : selectionOf(tables, next),
       });
+    },
+
+    copySelection: () => {
+      const { tables, notes } = selectedItems(get().selection);
+      const copied = copyItems(get().document, tables, notes);
+      if (!copied) return;
+      clip = copied;
+      pasteTimes = 0;
+      set({
+        notice: {
+          tone: "info",
+          title: tr().notices.copied(tr().common.selection(tables.length, notes.length)),
+        },
+      });
+    },
+
+    paste: () => {
+      if (!clip || agentBusy()) return;
+      pasteTimes += 1;
+      const r = pasteItems(get().document, clip, pasteTimes);
+      commit(r.doc, undefined, { selection: selectionOf(r.tables, r.notes) });
+    },
+
+    duplicateSelection: () => {
+      if (agentBusy()) return;
+      const { tables, notes } = selectedItems(get().selection);
+      const copied = copyItems(get().document, tables, notes);
+      if (!copied) return;
+      const r = pasteItems(get().document, copied);
+      commit(r.doc, undefined, { selection: selectionOf(r.tables, r.notes) });
     },
 
     selectAll: () => {

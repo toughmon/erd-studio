@@ -218,6 +218,22 @@ function useGlobalShortcuts() {
         } else if (!editing && inEditor && key === "a" && isCanvasTarget(e.target)) {
           e.preventDefault();
           state.selectAll();
+        } else if (
+          !editing &&
+          inEditor &&
+          key === "c" &&
+          isCanvasTarget(e.target) &&
+          // 엔터티 정보 등에서 글자를 골랐으면 글자 복사를 그대로 둔다
+          !window.getSelection()?.toString()
+        ) {
+          e.preventDefault();
+          state.copySelection();
+        } else if (!editing && inEditor && key === "v" && isCanvasTarget(e.target)) {
+          e.preventDefault();
+          state.paste();
+        } else if (!editing && inEditor && key === "d" && isCanvasTarget(e.target)) {
+          e.preventDefault();
+          state.duplicateSelection();
         }
         return;
       }
