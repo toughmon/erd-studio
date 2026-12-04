@@ -8,6 +8,7 @@ import { sameName } from "./barker";
 import { tr } from "../i18n";
 import * as edit from "./edit";
 import { autoArrange, canvasAspect, routeOf, withLayout } from "./layout";
+import { withTidyLines } from "./tidyLines";
 
 export function createEmptyDocument(): ErdDocument {
   return {
@@ -56,6 +57,10 @@ export type Confirm = {
   message: string;
   confirmLabel: string;
   onConfirm: () => void;
+  /** 확인 버튼 색: 되돌리기 어려운 일은 danger(기본), 고르기만 하면 primary */
+  tone?: "danger" | "primary";
+  /** 두 번째 선택지 (예: 선만 정리 / 전체 다시 배치) */
+  secondary?: { label: string; onSelect: () => void };
 };
 
 export type Tool = "select" | "relationship";
@@ -153,6 +158,8 @@ type DiagramState = {
    * 직접 옮긴 관계선 경로는 새 배치와 맞지 않으므로 지운다
    */
   arrange: (aspect: number) => void;
+  /** 카드 위치는 두고 관계선만 정리한다 */
+  tidyLines: () => void;
   deleteTable: (name: string) => void;
 
   addColumn: (table: string) => number | null;
@@ -475,6 +482,20 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
           lines: [...(routed > 0 ? [tr().notices.routesReset(routed)] : []), tr().common.undoHint],
         },
       }));
+    },
+
+    tidyLines: () => {
+      if (agentBusy()) return;
+      const doc = get().document;
+      if (doc.relationships.length === 0) return;
+      commit(withTidyLines(doc));
+      set({
+        notice: {
+          tone: "info",
+          title: tr().notices.linesTidied(doc.relationships.length),
+          lines: [tr().notices.cardsKept, tr().common.undoHint],
+        },
+      });
     },
 
     // 키보드로 여러 번 옮기면 되돌리기 한 번으로 묶는다

@@ -313,6 +313,13 @@ export const en: Messages = {
     extraFkLine: (columns) =>
       `New FK columns: ${columns} (rename them if they play different roles, such as author and editor)`,
     mistakeUndo: "If this was a mistake, ⌘Z / Ctrl+Z",
+    linesTidied: (n) => `Tidied ${plural(n, "relationship line")}`,
+    cardsKept: "Card positions are unchanged",
+    arrangeTitle: "This diagram is already laid out",
+    arrangeMessage:
+      "You can keep the cards where they are and tidy only the relationship lines. Rearranging everything replaces the current layout (undo with ⌘Z).",
+    arrangeLinesOnly: "Tidy lines only",
+    arrangeAll: "Rearrange all",
     deletedItems: (tables, notes) =>
       `Deleted ${[tables > 0 && plural(tables, "table"), notes > 0 && plural(notes, "note")].filter(Boolean).join(" and ")}`,
     toastMore: (n) => `and ${n} more`,

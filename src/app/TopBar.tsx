@@ -132,7 +132,22 @@ export function TopBar() {
           disabled={!hasTables}
           onClick={() => {
             commitPendingInput();
-            arrange(canvasAspect()); // 캔버스가 새 위치를 그린 뒤 화면을 맞춘다
+            // 이미 배치된 문서는 사람이 잡아 둔 배치를 살릴지 묻는다
+            const doc = useDiagramStore.getState().document;
+            const laidOut =
+              doc.tables.length > 1 && doc.tables.every((tb) => doc.layout?.[tb.name]);
+            if (!laidOut || doc.relationships.length === 0) {
+              arrange(canvasAspect()); // 캔버스가 새 위치를 그린 뒤 화면을 맞춘다
+              return;
+            }
+            useDiagramStore.getState().askConfirm({
+              title: t.notices.arrangeTitle,
+              message: t.notices.arrangeMessage,
+              confirmLabel: t.notices.arrangeLinesOnly,
+              tone: "primary",
+              onConfirm: () => useDiagramStore.getState().tidyLines(),
+              secondary: { label: t.notices.arrangeAll, onSelect: () => arrange(canvasAspect()) },
+            });
           }}
         />
         <SecondaryButton

@@ -322,6 +322,13 @@ export const ko = {
     extraFkLine: (columns: string) =>
       `새 FK 컬럼: ${columns} (작성자·수정자처럼 역할이 다르면 이름을 바꾸세요)`,
     mistakeUndo: "실수였다면 ⌘Z / Ctrl+Z",
+    linesTidied: (n: number) => `관계선 ${n}개를 정리했습니다`,
+    cardsKept: "카드 위치는 그대로입니다",
+    arrangeTitle: "이미 배치된 다이어그램입니다",
+    arrangeMessage:
+      "카드 위치는 그대로 두고 관계선만 정리할 수 있습니다. 전체를 다시 배치하면 지금 배치는 사라집니다(⌘Z로 되돌리기).",
+    arrangeLinesOnly: "선만 정리",
+    arrangeAll: "전체 다시 배치",
     deletedItems: (tables: number, notes: number) =>
       `${[tables > 0 && `테이블 ${tables}개`, notes > 0 && `메모 ${notes}개`].filter(Boolean).join(", ")}를 지웠습니다`,
     toastMore: (n: number) => `외 ${n}건`,
