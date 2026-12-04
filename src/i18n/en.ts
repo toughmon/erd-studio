@@ -203,10 +203,7 @@ export const en: Messages = {
       ],
       ["Pan", "drag empty space"],
       ["Note", "‘Note’ in the toolbar, double-click to edit"],
-      [
-        "Copy and paste",
-        "⌘C / ⌘V (Ctrl+C / Ctrl+V), duplicate with ⌘D. Relationships come along",
-      ],
+      ["Copy and paste", "⌘C / ⌘V (Ctrl+C / Ctrl+V), duplicate with ⌘D. Relationships come along"],
       ["Delete", "select, then press Delete"],
       ["Undo", "⌘Z / Ctrl+Z"],
     ],

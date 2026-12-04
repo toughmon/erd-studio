@@ -107,6 +107,18 @@ pub enum EditOp {
         table: String,
         name: String,
     },
+    /// 테이블 카드를 다른 테이블 옆으로 옮긴다 (에이전트는 좌표를 모르므로 상대 위치로)
+    PlaceTable {
+        table: String,
+        near: String,
+        side: PlaceSide,
+    },
+    /// 메모를 남긴다. `near`가 있으면 그 테이블 오른쪽에 둔다
+    AddNote {
+        text: String,
+        #[serde(default)]
+        near: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -160,6 +172,47 @@ pub struct RelationshipPatch {
     pub on_delete: Option<Option<ReferentialAction>>,
     #[serde(default, deserialize_with = "clearable")]
     pub on_update: Option<Option<ReferentialAction>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaceSide {
+    Left,
+    Right,
+    Above,
+    Below,
+}
+
+/// 카드 크기 (화면의 src/model/cardSize.ts와 맞춘다)
+const CARD_WIDTH: f64 = 260.0;
+const CARD_HEADER: f64 = 36.0;
+const CARD_ROW: f64 = 24.0;
+/// 옆에 둘 때 띄우는 간격과 겹침을 피할 때 비키는 거리
+const PLACE_GAP_X: f64 = 120.0;
+const PLACE_GAP_Y: f64 = 80.0;
+const PLACE_STEP: f64 = 40.0;
+const NOTE_WIDTH: f64 = 220.0;
+const NOTE_HEIGHT: f64 = 120.0;
+
+fn card_height(table: &Table) -> f64 {
+    CARD_HEADER + table.columns.len().max(1) as f64 * CARD_ROW + 4.0
+}
+
+/// (x, y, 너비, 높이) 상자가 문서의 다른 카드·메모와 겹치는지
+fn overlaps_any(doc: &ErdDocument, skip: Option<&str>, b: (f64, f64, f64, f64)) -> bool {
+    let hit = |x: f64, y: f64, w: f64, h: f64| {
+        b.0 < x + w + 20.0 && x < b.0 + b.2 + 20.0 && b.1 < y + h + 20.0 && y < b.1 + b.3 + 20.0
+    };
+    doc.tables.iter().any(|t| {
+        skip.is_none_or(|s| !same_name(&t.name, s))
+            && doc
+                .layout
+                .get(&t.name)
+                .is_some_and(|p| hit(p.x, p.y, CARD_WIDTH, card_height(t)))
+    }) || doc
+        .notes
+        .iter()
+        .any(|n| hit(n.position.x, n.position.y, NOTE_WIDTH, NOTE_HEIGHT))
 }
 
 /// 명령 한 줄을 읽는다
@@ -688,6 +741,118 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             let removed = t.indexes.remove(ii);
             Ok(tr!("- 인덱스 {}.{}", "- index {}.{}", t.name, removed.name))
         }
+        EditOp::PlaceTable { table, near, side } => {
+            let ti = table_index(doc, table)?;
+            let ni = table_index(doc, near)?;
+            if ti == ni {
+                return Err(pick(
+                    "자기 자신 옆에는 둘 수 없습니다",
+                    "A table cannot be placed next to itself",
+                )
+                .to_string());
+            }
+            let near_name = doc.tables[ni].name.clone();
+            let name = doc.tables[ti].name.clone();
+            let anchor = *doc.layout.get(&near_name).ok_or_else(|| {
+                tr!(
+                    "{near_name} 테이블에 아직 자리가 없습니다",
+                    "Table {near_name} has no position yet"
+                )
+            })?;
+            let h = card_height(&doc.tables[ti]);
+            let near_h = card_height(&doc.tables[ni]);
+            let (mut x, mut y) = match side {
+                PlaceSide::Right => (anchor.x + CARD_WIDTH + PLACE_GAP_X, anchor.y),
+                PlaceSide::Left => (anchor.x - CARD_WIDTH - PLACE_GAP_X, anchor.y),
+                PlaceSide::Below => (anchor.x, anchor.y + near_h + PLACE_GAP_Y),
+                PlaceSide::Above => (anchor.x, anchor.y - h - PLACE_GAP_Y),
+            };
+            // 다른 카드와 겹치면 옆 방향(좌우면 아래, 위아래면 오른쪽)으로 비킨다
+            for _ in 0..200 {
+                if !overlaps_any(doc, Some(&name), (x, y, CARD_WIDTH, h)) {
+                    break;
+                }
+                match side {
+                    PlaceSide::Left | PlaceSide::Right => y += PLACE_STEP,
+                    PlaceSide::Above | PlaceSide::Below => x += PLACE_STEP,
+                }
+            }
+            doc.layout.insert(
+                name.clone(),
+                crate::model::Position {
+                    x: x.round(),
+                    y: y.round(),
+                },
+            );
+            let (ko, en) = match side {
+                PlaceSide::Right => ("오른쪽", "right of"),
+                PlaceSide::Left => ("왼쪽", "left of"),
+                PlaceSide::Above => ("위", "above"),
+                PlaceSide::Below => ("아래", "below"),
+            };
+            Ok(if english() {
+                format!("~ position {name}: {en} {near_name}")
+            } else {
+                format!("~ 위치 {name}: {near_name} {ko}")
+            })
+        }
+        EditOp::AddNote { text, near } => {
+            let text = text.trim();
+            if text.is_empty() {
+                return Err(pick("메모 내용이 비어 있습니다", "The note is empty").to_string());
+            }
+            let (x, mut y) = match near {
+                Some(near) => {
+                    let ni = table_index(doc, near)?;
+                    let p = doc
+                        .layout
+                        .get(&doc.tables[ni].name)
+                        .copied()
+                        .unwrap_or(crate::model::Position { x: 0.0, y: 0.0 });
+                    (p.x + CARD_WIDTH + 40.0, p.y)
+                }
+                None => {
+                    let right = doc
+                        .tables
+                        .iter()
+                        .filter_map(|t| doc.layout.get(&t.name).map(|p| p.x + CARD_WIDTH))
+                        .fold(0.0, f64::max);
+                    let top = doc
+                        .layout
+                        .values()
+                        .map(|p| p.y)
+                        .fold(f64::INFINITY, f64::min);
+                    (right + 80.0, if top.is_finite() { top } else { 0.0 })
+                }
+            };
+            for _ in 0..200 {
+                if !overlaps_any(doc, None, (x, y, NOTE_WIDTH, NOTE_HEIGHT)) {
+                    break;
+                }
+                y += PLACE_STEP;
+            }
+            let mut n = doc.notes.len() + 1;
+            while doc.notes.iter().any(|note| note.id == format!("note-{n}")) {
+                n += 1;
+            }
+            doc.notes.push(crate::model::Note {
+                id: format!("note-{n}"),
+                text: text.to_string(),
+                position: crate::model::Position {
+                    x: x.round(),
+                    y: y.round(),
+                },
+                width: None,
+                height: None,
+            });
+            let preview: String = text.chars().take(24).collect();
+            let preview = if text.chars().count() > 24 {
+                format!("{preview}…")
+            } else {
+                preview
+            };
+            Ok(tr!("+ 메모 \"{preview}\"", "+ note \"{preview}\""))
+        }
     }
 }
 
@@ -964,5 +1129,80 @@ mod tests {
         )
         .unwrap();
         assert!(d.tables[1].indexes.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    fn shop() -> ErdDocument {
+        let json = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../fixtures/json/sample-shop.erd.json"
+        ))
+        .unwrap();
+        let mut doc: ErdDocument = serde_json::from_str(&json).unwrap();
+        // 예제에는 좌표가 없으므로 한 줄로 늘어놓는다
+        for (i, t) in doc.tables.iter().enumerate() {
+            doc.layout.insert(
+                t.name.clone(),
+                crate::model::Position {
+                    x: i as f64 * 400.0,
+                    y: 0.0,
+                },
+            );
+        }
+        doc
+    }
+
+    fn run(doc: &mut ErdDocument, line: &str) -> Result<String, String> {
+        apply(doc, &parse(line)?)
+    }
+
+    #[test]
+    fn place_table_puts_the_card_beside_another_without_overlap() {
+        let mut doc = shop();
+        let member = doc.layout["member"];
+        run(
+            &mut doc,
+            r#"{"op":"place_table","table":"payment","near":"member","side":"below"}"#,
+        )
+        .unwrap();
+        let p = doc.layout["payment"];
+        assert_eq!(p.x, member.x);
+        assert!(p.y > member.y + 100.0);
+
+        // 오른쪽 자리에는 다른 카드(category)가 있어 아래로 비킨다
+        run(
+            &mut doc,
+            r#"{"op":"place_table","table":"delivery","near":"member","side":"right"}"#,
+        )
+        .unwrap();
+        let d = doc.layout["delivery"];
+        assert!(d.y > member.y, "겹치지 않게 아래로 내려야 한다: {d:?}");
+
+        assert!(
+            run(
+                &mut doc,
+                r#"{"op":"place_table","table":"member","near":"member","side":"left"}"#
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn add_note_beside_a_table() {
+        let mut doc = shop();
+        let summary = run(
+            &mut doc,
+            r#"{"op":"add_note","text":"회원 탈퇴 정책 확인 필요","near":"member"}"#,
+        )
+        .unwrap();
+        assert!(summary.starts_with("+ 메모"), "{summary}");
+        let note = doc.notes.last().unwrap();
+        assert_eq!(note.text, "회원 탈퇴 정책 확인 필요");
+        assert!(note.position.x > doc.layout["member"].x);
+        assert!(run(&mut doc, r#"{"op":"add_note","text":"  "}"#).is_err());
     }
 }

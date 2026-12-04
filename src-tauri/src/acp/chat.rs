@@ -123,11 +123,28 @@ pub struct ChatState {
     slot: Arc<SessionSlot>,
 }
 
-#[derive(Default)]
-pub struct SessionSlot {
-    session: Mutex<Option<ChatSession>>,
+/// 쓰지 않는 대화 세션을 정리하기까지 기다리는 시간 (에이전트 프로세스가 계속 남지 않게)
+pub const SESSION_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
+pub type SessionSlot = Slot<ChatSession>;
+
+/// 요청 사이에 세션을 보관하는 자리. 오래 쓰지 않으면 비운다
+pub struct Slot<T: Send + 'static> {
+    session: Mutex<Option<T>>,
     /// "새 대화"를 누를 때마다 늘어난다. 진행 중이던 요청은 끝나도 세션을 돌려놓지 않는다
     generation: AtomicU64,
+    /// 세션을 돌려놓을 때마다 늘어난다. 정리 타이머는 자기가 본 번호일 때만 비운다
+    stamp: AtomicU64,
+}
+
+impl<T: Send + 'static> Default for Slot<T> {
+    fn default() -> Self {
+        Self {
+            session: Mutex::new(None),
+            generation: AtomicU64::new(0),
+            stamp: AtomicU64::new(0),
+        }
+    }
 }
 
 impl ChatState {
@@ -155,22 +172,46 @@ impl ChatState {
     }
 }
 
-impl SessionSlot {
+impl<T: Send + 'static> Slot<T> {
     /// 보관한 세션을 꺼낸다. 함께 받은 번호로 돌려놓는다
-    pub fn take(&self) -> (Option<ChatSession>, u64) {
+    pub fn take(&self) -> (Option<T>, u64) {
         let generation = self.generation.load(Ordering::SeqCst);
         let session = self.session.lock().ok().and_then(|mut s| s.take());
         (session, generation)
     }
 
-    /// 그사이 "새 대화"를 누르지 않았으면 세션을 돌려놓는다
-    pub fn put_back(&self, session: Option<ChatSession>, generation: u64) {
+    /// 그사이 "새 대화"를 누르지 않았으면 세션을 돌려놓는다.
+    /// `idle` 동안 다시 꺼내 쓰지 않으면 세션을 버린다 (에이전트 프로세스가 끝난다)
+    pub fn put_back(
+        self: &Arc<Self>,
+        session: Option<T>,
+        generation: u64,
+        idle: std::time::Duration,
+    ) {
         if session.is_none() || self.generation.load(Ordering::SeqCst) != generation {
             return;
         }
+        let stamp = self.stamp.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut slot) = self.session.lock() {
             *slot = session;
         }
+        let slot = Arc::clone(self);
+        std::thread::spawn(move || {
+            std::thread::sleep(idle);
+            slot.expire(stamp);
+        });
+    }
+
+    /// 그 뒤로 돌려놓은 적이 없고 세션이 그대로 있으면 버린다
+    fn expire(&self, stamp: u64) {
+        if self.stamp.load(Ordering::SeqCst) != stamp {
+            return;
+        }
+        let old = self.session.lock().ok().and_then(|mut s| s.take());
+        if old.is_some() {
+            eprintln!("[agent] 오래 쓰지 않아 대화 세션을 정리합니다");
+        }
+        drop(old);
     }
 }
 
@@ -572,6 +613,8 @@ const OPS_REFERENCE: &str = r#"Operations, one compact JSON object per line:
 {"op":"delete_relationship","from":{"table":"orders","columns":["member_id"]}}
 {"op":"add_index","table":"orders","index":{"name":"ix_orders_member","columns":["member_id"],"unique":false}}
 {"op":"delete_index","table":"orders","name":"ix_orders_member"}
+{"op":"place_table","table":"coupon","near":"member","side":"right"}
+{"op":"add_note","text":"쿠폰은 회원당 여러 장 발급된다","near":"coupon"}
 
 Details:
 - Column fields: "name" and "type" are required; optional "logicalName", "pk", "nullable" (default true), "unique", "autoIncrement", "default" (SQL expression as written, e.g. "0", "'READY'", "CURRENT_TIMESTAMP"), "comment".
@@ -581,6 +624,8 @@ Details:
 - A relationship is identified by its child table and FK columns ("from"). "from" is the child table that holds the foreign key, "to" is the referenced parent table and its key columns, in the same order.
 - "cardinality" is "many-to-one" (default) or "one-to-one". "optionality" gives "mandatory" or "optional" for each end; omit it to derive "from" from the nullability of the FK columns. Referential actions: "RESTRICT", "CASCADE", "SET NULL", "NO ACTION", "SET DEFAULT".
 - "color" (entity header color by business area) is one of slate, blue, teal, green, amber, orange, rose, purple.
+- You do not see card positions. place_table moves a table card next to another one: "side" is "left", "right", "above" or "below"; the app shifts it if that spot is taken. New tables get a place automatically, so use place_table only when the user asks to move cards or group them.
+- add_note leaves a sticky note on the canvas (for example review findings the user asked to keep); "near" puts it beside a table.
 - An operation that cannot be applied, for example one that refers to a missing column, is skipped and reported back to you."#;
 
 const MODELING_RULES: &str = r#"Modeling rules:
@@ -940,6 +985,24 @@ mod tests {
     }
 
     #[test]
+    fn idle_session_is_dropped_unless_used_again() {
+        let slot: Arc<Slot<String>> = Arc::default();
+        let idle = std::time::Duration::from_millis(100);
+        let (_, generation) = slot.take();
+        slot.put_back(Some("a".into()), generation, idle);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(slot.take().0.is_none(), "오래 쓰지 않은 세션은 버린다");
+
+        // 중간에 꺼내 쓰고 다시 돌려놓으면 그때부터 다시 잰다
+        slot.put_back(Some("b".into()), generation, idle);
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let (session, generation) = slot.take();
+        slot.put_back(session, generation, std::time::Duration::from_secs(60));
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        assert_eq!(slot.take().0.as_deref(), Some("b"));
+    }
+
+    #[test]
     fn reset_discards_a_session_returned_late() {
         let state = ChatState::default();
         let slot = state.slot();
@@ -947,7 +1010,7 @@ mod tests {
         assert!(session.is_none());
         assert!(state.reset().is_none());
         // 진행 중이던 요청이 끝나 돌려놓으려 해도 번호가 달라 버린다 (여기서는 None이라 확인만)
-        slot.put_back(None, generation);
+        slot.put_back(None, generation, SESSION_IDLE);
         assert!(slot.take().0.is_none());
         let _guard = state.begin().unwrap();
         assert!(matches!(state.begin(), Err(AppError::AgentBusy)));

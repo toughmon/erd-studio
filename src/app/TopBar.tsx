@@ -307,7 +307,7 @@ function SecondaryButton({
     >
       {icon}
       {/* 좁은 창에서는 아이콘만 (이름은 툴팁) */}
-      <span className="max-[1680px]:hidden">{label}</span>
+      <span className="max-[1920px]:hidden">{label}</span>
     </button>
   );
 }

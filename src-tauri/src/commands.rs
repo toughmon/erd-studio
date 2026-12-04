@@ -587,7 +587,7 @@ pub async fn agent_chat(
                 }
             }
         }
-        slot.put_back(session, generation);
+        slot.put_back(session, generation, chat::SESSION_IDLE);
         drop(guard);
         result
     })

@@ -66,13 +66,23 @@ function Editor() {
           fullscreen
             ? "grid-cols-[minmax(0,1fr)]"
             : agentOpen
-              ? "grid-cols-[260px_minmax(0,1fr)_360px]"
+              ? // 넓은 창에서는 속성 패널과 에이전트를 나란히 둔다 (대화하면서 속성을 본다)
+                "grid-cols-[260px_minmax(0,1fr)_360px] min-[1600px]:grid-cols-[260px_minmax(0,1fr)_300px_360px]"
               : "grid-cols-[260px_minmax(0,1fr)_320px]"
         }`}
       >
         {fullscreen ? null : <TablePanel />}
         <Canvas />
-        {fullscreen ? null : agentOpen ? <AgentPanel /> : <Inspector />}
+        {fullscreen ? null : agentOpen ? (
+          <>
+            <div className="hidden min-h-0 min-w-0 min-[1600px]:grid">
+              <Inspector />
+            </div>
+            <AgentPanel />
+          </>
+        ) : (
+          <Inspector />
+        )}
       </div>
       {fullscreen ? <FullscreenBar /> : <StatusBar />}
       <EntityInfoLayer />
