@@ -6,6 +6,7 @@ import type { Table } from "../bindings/Table";
 import { Badge } from "../components/Badge";
 import { tintVar } from "../lib/tints";
 import { attributeMarker, findTable, foreignKeyTargets, sameName } from "../model/barker";
+import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
 
 const WIDTH = 680;
@@ -18,6 +19,7 @@ const MARKER_CLASS = { "#": "text-pk", "*": "text-ink-2", o: "text-ink-3" } as c
  * 테이블·컬럼 코멘트, 타입, 키, NULL 여부, 기본값, 관계, 인덱스를 한 장에 보여 준다 (읽기 전용).
  */
 export function EntityInfoLayer() {
+  const t = useT().entityInfo;
   const info = useDiagramStore((s) => s.entityInfo);
   const document = useDiagramStore((s) => s.document);
   const close = useDiagramStore((s) => s.closeEntityInfo);
@@ -66,7 +68,7 @@ export function EntityInfoLayer() {
     <div
       ref={boxRef}
       role="dialog"
-      aria-label={`${table.logicalName ?? table.name} 엔터티 정보`}
+      aria-label={t.dialog(table.logicalName ?? table.name)}
       className="fixed z-30 flex max-h-[min(78vh,760px)] flex-col overflow-hidden rounded-xl border border-line bg-surface text-ink shadow-modal"
       style={{
         width: WIDTH,
@@ -103,6 +105,7 @@ function Header({
   onEdit: () => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const options = [table.options?.engine, table.options?.charset, table.options?.collate].filter(
     Boolean,
   );
@@ -117,24 +120,25 @@ function Header({
           </span>
         </div>
         <p className="mt-0.5 text-[11px] text-ink-3">
-          컬럼 {table.columns.length}개{options.length > 0 ? ` · ${options.join(" · ")}` : ""}
+          {t.entityInfo.summary(table.columns.length)}
+          {options.length > 0 ? ` · ${options.join(" · ")}` : ""}
         </p>
       </div>
       <button
         type="button"
         onClick={onEdit}
         className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-[12px] text-ink-2 hover:bg-hover hover:text-ink"
-        title="오른쪽 속성 패널에서 고치기"
+        title={t.entityInfo.editTitle}
       >
         <Pencil size={12} aria-hidden />
-        속성 편집
+        {t.entityInfo.edit}
       </button>
       <button
         type="button"
         onClick={onClose}
         className="rounded p-1 text-ink-3 hover:bg-hover hover:text-ink"
-        aria-label="닫기 (Esc)"
-        title="닫기 (Esc)"
+        aria-label={t.common.closeEsc}
+        title={t.common.closeEsc}
       >
         <X size={16} />
       </button>
@@ -152,23 +156,25 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Comment({ text }: { text?: string }) {
+  const t = useT().entityInfo;
   return (
-    <Section title="코멘트">
+    <Section title={t.comment}>
       {text?.trim() ? (
         <p className="text-[13px] leading-5 whitespace-pre-wrap select-text">{text}</p>
       ) : (
-        <p className="text-[12px] text-ink-3">테이블 코멘트가 없습니다.</p>
+        <p className="text-[12px] text-ink-3">{t.noComment}</p>
       )}
     </Section>
   );
 }
 
 function Columns({ document, table }: { document: ErdDocument; table: Table }) {
+  const t = useT().entityInfo;
   const fks = foreignKeyTargets(document, table);
   return (
-    <Section title={`컬럼 (${table.columns.length})`}>
+    <Section title={t.columns(table.columns.length)}>
       {table.columns.length === 0 ? (
-        <p className="text-[12px] text-ink-3">컬럼이 없습니다.</p>
+        <p className="text-[12px] text-ink-3">{t.noColumns}</p>
       ) : (
         <table className="w-full table-fixed border-collapse text-[12px]">
           <colgroup>
@@ -180,11 +186,11 @@ function Columns({ document, table }: { document: ErdDocument; table: Table }) {
           </colgroup>
           <thead>
             <tr className="text-left text-[11px] text-ink-3">
-              <th className="pb-1.5 font-medium" aria-label="표기" />
-              <th className="pb-1.5 font-medium">이름</th>
-              <th className="pb-1.5 font-medium">타입 · 기본값</th>
-              <th className="pb-1.5 font-medium">키</th>
-              <th className="pb-1.5 font-medium">코멘트</th>
+              <th className="pb-1.5 font-medium" aria-label={t.marker} />
+              <th className="pb-1.5 font-medium">{t.name}</th>
+              <th className="pb-1.5 font-medium">{t.typeDefault}</th>
+              <th className="pb-1.5 font-medium">{t.key}</th>
+              <th className="pb-1.5 font-medium">{t.comment}</th>
             </tr>
           </thead>
           <tbody>
@@ -239,6 +245,7 @@ function ColumnRow({ column, fkTarget }: { column: Column; fkTarget?: string }) 
 }
 
 function Relations({ document, table }: { document: ErdDocument; table: Table }) {
+  const t = useT().entityInfo;
   const parents = document.relationships.filter((r) => sameName(r.from.table, table.name));
   const children = document.relationships.filter(
     (r) => sameName(r.to.table, table.name) && !sameName(r.from.table, table.name),
@@ -249,28 +256,28 @@ function Relations({ document, table }: { document: ErdDocument; table: Table })
     return t?.logicalName ? `${t.logicalName} (${t.name})` : name;
   };
   return (
-    <Section title="관계">
+    <Section title={t.relationships}>
       <ul className="space-y-1 text-[12px]">
         {parents.map((r, i) => (
           <li key={`p${i}`} className="flex gap-2">
-            <span className="w-16 shrink-0 text-ink-3">참조함</span>
+            <span className="w-16 shrink-0 text-ink-3">{t.references}</span>
             <span className="min-w-0">
               {label(r.to.table)}
               <span className="ml-1.5 font-mono text-[11px] text-ink-3">
                 {r.from.columns.join(", ")} → {r.to.columns.join(", ")}
-                {r.identifying ? " · 식별" : ""}
+                {r.identifying ? t.identifying : ""}
               </span>
             </span>
           </li>
         ))}
         {children.map((r, i) => (
           <li key={`c${i}`} className="flex gap-2">
-            <span className="w-16 shrink-0 text-ink-3">참조받음</span>
+            <span className="w-16 shrink-0 text-ink-3">{t.referencedBy}</span>
             <span className="min-w-0">
               {label(r.from.table)}
               <span className="ml-1.5 font-mono text-[11px] text-ink-3">
                 {r.from.columns.join(", ")}
-                {r.identifying ? " · 식별" : ""}
+                {r.identifying ? t.identifying : ""}
               </span>
             </span>
           </li>
@@ -281,9 +288,10 @@ function Relations({ document, table }: { document: ErdDocument; table: Table })
 }
 
 function Indexes({ table }: { table: Table }) {
+  const t = useT().entityInfo;
   if (!table.indexes?.length) return null;
   return (
-    <Section title="인덱스">
+    <Section title={t.indexes}>
       <ul className="space-y-1 font-mono text-[11px] text-ink-2">
         {table.indexes.map((ix) => (
           <li key={ix.name}>

@@ -1,5 +1,6 @@
 import { getNodesBounds, getViewportForBounds, type Node } from "@xyflow/react";
 import { getFontEmbedCSS, toBlob } from "html-to-image";
+import { tr } from "../i18n";
 
 /** 그림 가장자리 여백 */
 const PADDING = 48;
@@ -24,7 +25,7 @@ let fontCss: Promise<string> | null = null;
  */
 export async function renderDiagramPng(nodes: Node[]): Promise<Uint8Array> {
   const viewport = document.querySelector<HTMLElement>(".react-flow__viewport");
-  if (!viewport || nodes.length === 0) throw new Error("그릴 내용이 없습니다");
+  if (!viewport || nodes.length === 0) throw new Error(tr().actions.imageNothing);
 
   const bounds = getNodesBounds(nodes);
   const width = Math.ceil(bounds.width + PADDING * 2);
@@ -49,6 +50,6 @@ export async function renderDiagramPng(nodes: Node[]): Promise<Uint8Array> {
     filter: (el) =>
       !(el instanceof Element) || !EXCLUDED.some((name) => el.classList?.contains(name)),
   });
-  if (!blob) throw new Error("이미지를 만들지 못했습니다");
+  if (!blob) throw new Error(tr().actions.imageFailed);
   return new Uint8Array(await blob.arrayBuffer());
 }

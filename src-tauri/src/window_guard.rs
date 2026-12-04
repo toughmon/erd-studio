@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{Manager, Runtime, Theme, Window, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
+use crate::i18n::pick;
+
 #[derive(Default)]
 pub struct UnsavedState {
     unsaved: AtomicBool,
@@ -73,12 +75,18 @@ pub fn on_window_event<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     let target = window.clone();
     window
         .dialog()
-        .message("닫으면 지금 문서의 변경 내용은 사라집니다.\n저장하려면 취소한 뒤 저장하세요.")
-        .title("저장하지 않은 변경 사항이 있습니다")
+        .message(pick(
+            "닫으면 지금 문서의 변경 내용은 사라집니다.\n저장하려면 취소한 뒤 저장하세요.",
+            "If you close now, the changes in this document will be lost.\nTo keep them, cancel and save first.",
+        ))
+        .title(pick(
+            "저장하지 않은 변경 사항이 있습니다",
+            "You have unsaved changes",
+        ))
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "저장하지 않고 닫기".into(),
-            "취소".into(),
+            pick("저장하지 않고 닫기", "Close without saving").into(),
+            pick("취소", "Cancel").into(),
         ))
         .parent(window)
         .show(move |close| {
@@ -111,7 +119,7 @@ pub mod macos_menu {
                 let quit = MenuItem::with_id(
                     app,
                     QUIT_ID,
-                    format!("{name} 종료"),
+                    tr!("{name} 종료", "Quit {name}"),
                     true,
                     Some("CmdOrCtrl+Q"),
                 )?;

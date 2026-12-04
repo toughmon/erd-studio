@@ -1,6 +1,7 @@
 import { type Node, NodeResizer, type NodeProps } from "@xyflow/react";
 import { memo, useEffect, useRef, useState } from "react";
 import type { Note } from "../bindings/Note";
+import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
 
 export type NoteNodeData = { note: Note };
@@ -14,6 +15,7 @@ export const NOTE_MIN_HEIGHT = 72;
  * 글은 입력을 마칠 때(포커스를 잃을 때) 문서에 반영한다
  */
 export const NoteNode = memo(function NoteNode({ data, selected }: NodeProps<NoteNodeType>) {
+  const t = useT().note;
   const { note } = data;
   const updateNote = useDiagramStore((s) => s.updateNote);
   const editingNote = useDiagramStore((s) => s.editingNote);
@@ -80,8 +82,8 @@ export const NoteNode = memo(function NoteNode({ data, selected }: NodeProps<Not
               if (e.key === "Escape") e.currentTarget.blur();
             }}
             maxLength={16384}
-            placeholder="메모를 입력하세요"
-            aria-label="메모 내용"
+            placeholder={t.placeholder}
+            aria-label={t.label}
             className="nodrag nowheel nopan min-h-0 flex-1 resize-none bg-transparent px-2.5 py-1.5 text-[12px] leading-5 text-[var(--note-ink)] outline-none placeholder:text-[var(--note-ink-3)]"
           />
         ) : (
@@ -89,9 +91,9 @@ export const NoteNode = memo(function NoteNode({ data, selected }: NodeProps<Not
             className={`min-h-0 flex-1 overflow-y-auto px-2.5 py-1.5 text-[12px] leading-5 whitespace-pre-wrap ${
               note.text ? "text-[var(--note-ink)]" : "text-[var(--note-ink-3)]"
             } ${selected ? "nowheel" : ""}`}
-            title="더블클릭해 고치기"
+            title={t.editHint}
           >
-            {note.text || "더블클릭해 메모 입력"}
+            {note.text || t.empty}
           </div>
         )}
       </div>

@@ -20,6 +20,7 @@ use crate::documents::{
 };
 use crate::error::AppError;
 use crate::files::{MAX_IMPORT_BYTES, check_extension, decode_text, read_limited};
+use crate::i18n::pick;
 use crate::model::ErdDocument;
 use crate::validate::{normalize, validate};
 
@@ -68,8 +69,8 @@ pub async fn open_document(
     let picked = tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .set_title("ERD 파일 열기")
-            .add_filter("ERD 문서", &["json"])
+            .set_title(pick("ERD 파일 열기", "Open ERD file"))
+            .add_filter(pick("ERD 문서", "ERD document"), &["json"])
             .blocking_pick_file()
     })
     .await
@@ -146,8 +147,8 @@ pub async fn save_document(
             let picked = tauri::async_runtime::spawn_blocking(move || {
                 app.dialog()
                     .file()
-                    .set_title("ERD 파일 저장")
-                    .add_filter("ERD 문서", &["json"])
+                    .set_title(pick("ERD 파일 저장", "Save ERD file"))
+                    .add_filter(pick("ERD 문서", "ERD document"), &["json"])
                     .set_file_name(default_name)
                     .blocking_save_file()
             })
@@ -182,16 +183,20 @@ pub async fn save_document(
 
 /// 이미 있는 파일을 바꿀지 묻는다
 async fn confirm_replace(app: &tauri::AppHandle, path: &Path) -> Result<bool, AppError> {
-    let message = format!("{} 파일이 이미 있습니다. 바꿀까요?", file_name_of(path));
+    let name = file_name_of(path);
+    let message = tr!(
+        "{name} 파일이 이미 있습니다. 바꿀까요?",
+        "{name} already exists. Replace it?"
+    );
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .message(message)
-            .title("파일 저장")
+            .title(pick("파일 저장", "Save file"))
             .kind(MessageDialogKind::Warning)
             .buttons(MessageDialogButtons::OkCancelCustom(
-                "바꾸기".into(),
-                "취소".into(),
+                pick("바꾸기", "Replace").into(),
+                pick("취소", "Cancel").into(),
             ))
             .blocking_show()
     })
@@ -214,9 +219,10 @@ pub async fn export_png(
     request: tauri::ipc::Request<'_>,
 ) -> Result<Option<String>, AppError> {
     let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
-        return Err(AppError::Io(std::io::Error::other(
+        return Err(AppError::Io(std::io::Error::other(pick(
             "이미지 데이터가 없습니다",
-        )));
+            "No image data",
+        ))));
     };
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(AppError::FileTooLarge {
@@ -225,7 +231,10 @@ pub async fn export_png(
         });
     }
     if !bytes.starts_with(PNG_SIGNATURE) {
-        return Err(AppError::Io(std::io::Error::other("PNG 이미지가 아닙니다")));
+        return Err(AppError::Io(std::io::Error::other(pick(
+            "PNG 이미지가 아닙니다",
+            "Not a PNG image",
+        ))));
     }
     let bytes = bytes.clone();
     let requested = request
@@ -245,8 +254,8 @@ pub async fn export_png(
         dialog_app
             .dialog()
             .file()
-            .set_title("이미지로 내보내기")
-            .add_filter("PNG 이미지", &["png"])
+            .set_title(pick("이미지로 내보내기", "Export image"))
+            .add_filter(pick("PNG 이미지", "PNG image"), &["png"])
             .set_file_name(default_name)
             .blocking_save_file()
     })
@@ -313,8 +322,8 @@ pub async fn export_sql(
         dialog_app
             .dialog()
             .file()
-            .set_title("DDL 내보내기")
-            .add_filter("SQL 스크립트", &["sql"])
+            .set_title(pick("DDL 내보내기", "Export DDL"))
+            .add_filter(pick("SQL 스크립트", "SQL script"), &["sql"])
             .set_file_name(default_name)
             .blocking_save_file()
     })
@@ -362,8 +371,14 @@ pub async fn pick_import_file(
     };
     let picked = tauri::async_runtime::spawn_blocking(move || {
         let (title, filter) = match kind {
-            SourceKind::Sql => ("SQL 스크립트 가져오기", "SQL 스크립트"),
-            SourceKind::Json => ("JSON 가져오기", "JSON 파일"),
+            SourceKind::Sql => (
+                pick("SQL 스크립트 가져오기", "Import SQL script"),
+                pick("SQL 스크립트", "SQL script"),
+            ),
+            SourceKind::Json => (
+                pick("JSON 가져오기", "Import JSON"),
+                pick("JSON 파일", "JSON file"),
+            ),
         };
         app.dialog()
             .file()

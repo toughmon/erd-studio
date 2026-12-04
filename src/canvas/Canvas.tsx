@@ -32,6 +32,7 @@ import {
 import { BarkerEdge, type BarkerEdgeType } from "./BarkerEdge";
 import { EntityNode, type EntityNodeType } from "./EntityNode";
 import { NoteNode, type NoteNodeType } from "./NoteNode";
+import { type Messages, useT } from "../i18n";
 
 const nodeTypes = { entity: EntityNode, note: NoteNode };
 type CanvasNode = EntityNodeType | NoteNodeType;
@@ -501,27 +502,30 @@ export function Canvas() {
       {box ? (
         <div className="erd-box-select pointer-events-none absolute z-10" style={box} aria-hidden />
       ) : null}
-      {isEmpty ? (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
-          <p className="text-[13px] text-ink-2">아직 테이블이 없습니다.</p>
-          <p className="text-[12px] text-ink-3">
-            툴바의 &lsquo;테이블 추가&rsquo;로 시작하세요. 카드 오른쪽 점을 다른 카드로 끌면 관계가
-            만들어집니다.
-          </p>
-        </div>
-      ) : null}
+      {isEmpty ? <EmptyHint /> : null}
     </main>
   );
 }
 
-const RELATION_KINDS: { label: string; kind: RelationKind }[] = [
-  { label: "비식별 1:N", kind: { identifying: false, cardinality: "many-to-one" } },
-  { label: "식별 1:N", kind: { identifying: true, cardinality: "many-to-one" } },
-  { label: "비식별 1:1", kind: { identifying: false, cardinality: "one-to-one" } },
+function EmptyHint() {
+  const t = useT().canvas;
+  return (
+    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-1">
+      <p className="text-[13px] text-ink-2">{t.emptyTitle}</p>
+      <p className="text-[12px] text-ink-3">{t.emptyHint}</p>
+    </div>
+  );
+}
+
+const RELATION_KINDS: { label: keyof Messages["canvas"]; kind: RelationKind }[] = [
+  { label: "nonIdentifying1N", kind: { identifying: false, cardinality: "many-to-one" } },
+  { label: "identifying1N", kind: { identifying: true, cardinality: "many-to-one" } },
+  { label: "nonIdentifying11", kind: { identifying: false, cardinality: "one-to-one" } },
 ];
 
 /** 관계 도구 안내: 순서 안내와 관계 종류 선택 */
 function RelationshipHint({ pendingParent }: { pendingParent: string | null }) {
+  const t = useT().canvas;
   const relationKind = useDiagramStore((s) => s.relationKind);
   const setRelationKind = useDiagramStore((s) => s.setRelationKind);
   const setTool = useDiagramStore((s) => s.setTool);
@@ -533,11 +537,11 @@ function RelationshipHint({ pendingParent }: { pendingParent: string | null }) {
         <span className="text-ink">
           {pendingParent ? (
             <>
-              부모 <span className="font-mono font-semibold">{pendingParent}</span> → 자식 테이블을
-              클릭하세요
+              {t.pickChildBefore} <span className="font-mono font-semibold">{pendingParent}</span>{" "}
+              {t.pickChildAfter}
             </>
           ) : (
-            "부모 테이블을 클릭하세요"
+            t.pickParent
           )}
         </span>
         <div
@@ -558,7 +562,7 @@ function RelationshipHint({ pendingParent }: { pendingParent: string | null }) {
                   active ? "bg-accent font-medium text-white" : "text-ink-2 hover:text-ink"
                 }`}
               >
-                {label}
+                {t[label]}
               </button>
             );
           })}
@@ -567,7 +571,7 @@ function RelationshipHint({ pendingParent }: { pendingParent: string | null }) {
           type="button"
           onClick={() => setTool("select")}
           className="flex items-center gap-1 rounded px-1.5 py-0.5 text-ink-3 hover:bg-hover hover:text-ink"
-          title="관계 도구 끄기 (Esc)"
+          title={t.relationOff}
         >
           <X size={13} />
           Esc
@@ -578,6 +582,7 @@ function RelationshipHint({ pendingParent }: { pendingParent: string | null }) {
 }
 
 function ZoomPanel({ snap, onToggleSnap }: { snap: boolean; onToggleSnap: () => void }) {
+  const t = useT().canvas;
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const { zoom } = useViewport();
   const button =
@@ -586,13 +591,13 @@ function ZoomPanel({ snap, onToggleSnap }: { snap: boolean; onToggleSnap: () => 
   return (
     <Panel position="bottom-left">
       <div className="flex items-center gap-0.5 rounded-lg border border-line bg-surface p-0.5 shadow-popover">
-        <button type="button" className={button} onClick={() => zoomOut()} title="축소">
+        <button type="button" className={button} onClick={() => zoomOut()} title={t.zoomOut}>
           <Minus size={14} />
         </button>
         <span className="w-11 text-center font-mono text-[11px] text-ink-2">
           {Math.round(zoom * 100)}%
         </span>
-        <button type="button" className={button} onClick={() => zoomIn()} title="확대">
+        <button type="button" className={button} onClick={() => zoomIn()} title={t.zoomIn}>
           <Plus size={14} />
         </button>
         <span className="mx-0.5 h-4 w-px bg-line" />
@@ -600,7 +605,7 @@ function ZoomPanel({ snap, onToggleSnap }: { snap: boolean; onToggleSnap: () => 
           type="button"
           className={button}
           onClick={() => fitView({ padding: 0.15, maxZoom: 1, duration: 200 })}
-          title="화면 맞춤"
+          title={t.fitView}
         >
           <Maximize size={14} />
         </button>
@@ -608,7 +613,7 @@ function ZoomPanel({ snap, onToggleSnap }: { snap: boolean; onToggleSnap: () => 
           type="button"
           className={`${button} ${snap ? "bg-accent-soft text-accent" : ""}`}
           onClick={onToggleSnap}
-          title={snap ? "격자 맞춤 끄기" : "격자 맞춤 켜기"}
+          title={snap ? t.snapOff : t.snapOn}
           aria-pressed={snap}
         >
           <Grid3x3 size={14} />

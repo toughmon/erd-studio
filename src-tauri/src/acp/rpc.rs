@@ -1,6 +1,7 @@
 //! ACP 에이전트와의 연결: 에이전트 프로세스의 stdin/stdout으로 JSON-RPC 2.0 메시지를
 //! 한 줄에 하나씩 주고받는다.
 
+use crate::i18n::pick;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -101,11 +102,11 @@ impl AgentProcess {
         let stdout = child
             .stdout
             .take()
-            .ok_or_else(|| io::Error::other("stdout 없음"))?;
+            .ok_or_else(|| io::Error::other(pick("stdout 없음", "no stdout")))?;
         let stderr = child
             .stderr
             .take()
-            .ok_or_else(|| io::Error::other("stderr 없음"))?;
+            .ok_or_else(|| io::Error::other(pick("stderr 없음", "no stderr")))?;
 
         let (tx, incoming) = mpsc::channel();
         thread::spawn(move || {
@@ -381,7 +382,7 @@ fn read_line_limited(
         if buf.len() > limit {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                "메시지가 너무 깁니다",
+                pick("메시지가 너무 깁니다", "The message is too long"),
             ));
         }
     }

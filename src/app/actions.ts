@@ -2,6 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useReactFlow } from "@xyflow/react";
 import { useCallback } from "react";
 import type { SourceKind } from "../bindings/SourceKind";
+import { tr } from "../i18n";
 import { renderDiagramPng } from "../lib/exportImage";
 import { exportPng, openDocument, saveDocument, toAppError } from "../lib/ipc";
 import { NOTE_HEIGHT, NOTE_WIDTH } from "../model/edit";
@@ -41,15 +42,15 @@ export function guardUnsaved(action: () => void, what: string): void {
     return;
   }
   askConfirm({
-    title: "저장하지 않은 변경 사항이 있습니다",
-    message: `${what} 지금 문서의 변경 내용은 사라집니다. 계속할까요?`,
-    confirmLabel: "버리고 계속",
+    title: tr().common.unsavedTitle,
+    message: tr().actions.discardMessage(what),
+    confirmLabel: tr().actions.discardConfirm,
     onConfirm: action,
   });
 }
 
 export function newFile(): void {
-  guardUnsaved(() => useDiagramStore.getState().newDocument(), "새 다이어그램을 만들면");
+  guardUnsaved(() => useDiagramStore.getState().newDocument(), tr().actions.whenNew);
 }
 
 /** 파일 열기: Rust가 대화상자·읽기·검증을 맡고, 화면은 결과만 받는다 */
@@ -63,7 +64,7 @@ export function openFile(): void {
     } catch (e) {
       showError(e);
     }
-  }, "다른 파일을 열면");
+  }, tr().actions.whenOpen);
 }
 
 /** 가져오기 창을 연다. 통째로 바꿀지(변경 사항이 사라지는지)는 창에서 변환을 시작할 때 묻는다 */
@@ -72,7 +73,7 @@ export function openImport(kind: SourceKind): void {
   if (useDiagramStore.getState().agentBusy) {
     useDiagramStore.getState().showNotice({
       tone: "info",
-      title: "에이전트가 수정하는 동안에는 가져올 수 없습니다",
+      title: tr().actions.importBusy,
     });
     return;
   }
@@ -95,7 +96,7 @@ export async function saveFile(saveAs = false): Promise<void> {
     // 저장한 문서를 기준으로 삼는다 (저장하는 동안 바뀐 내용이 있으면 "변경됨"이 유지된다)
     markSaved(saved.fileName, saved.handle, document);
     useDiagramStore.getState().setAutoSave(null);
-    showNotice({ tone: "info", title: `저장했습니다: ${saved.fileName}` });
+    showNotice({ tone: "info", title: tr().actions.saved(saved.fileName) });
   } catch (e) {
     showError(e);
   } finally {
@@ -174,7 +175,7 @@ export function useExportImage(): () => Promise<void> {
     commitPendingInput();
     const state = useDiagramStore.getState();
     if (state.document.tables.length === 0 && !state.document.notes?.length) {
-      state.showNotice({ tone: "info", title: "이미지로 저장할 내용이 없습니다" });
+      state.showNotice({ tone: "info", title: tr().actions.imageEmpty });
       return;
     }
     exportingImage = true;
@@ -190,7 +191,7 @@ export function useExportImage(): () => Promise<void> {
         return;
       }
       const saved = await exportPng(bytes, name);
-      if (saved) state.showNotice({ tone: "info", title: `이미지로 저장했습니다: ${saved}` });
+      if (saved) state.showNotice({ tone: "info", title: tr().actions.imageSaved(saved) });
     } catch (e) {
       showError(e);
     } finally {

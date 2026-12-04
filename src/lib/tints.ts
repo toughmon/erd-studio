@@ -11,17 +11,6 @@ export const HEADER_COLORS: HeaderColor[] = [
   "purple",
 ];
 
-export const HEADER_COLOR_LABEL: Record<HeaderColor, string> = {
-  slate: "슬레이트",
-  blue: "파랑",
-  teal: "청록",
-  green: "초록",
-  amber: "호박",
-  orange: "주황",
-  rose: "장미",
-  purple: "보라",
-};
-
 /** CSS 변수 (styles.css의 --tint-*) */
 export function tintVar(color: HeaderColor | undefined): string {
   return `var(--tint-${color ?? "slate"})`;

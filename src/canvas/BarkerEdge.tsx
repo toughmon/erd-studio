@@ -12,6 +12,7 @@ import type { EdgeAnchor } from "../bindings/EdgeAnchor";
 import type { EdgeRoute } from "../bindings/EdgeRoute";
 import type { Participation } from "../bindings/Participation";
 import { NODE_WIDTH } from "../model/layout";
+import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
 import {
   anchorPoint,
@@ -91,6 +92,7 @@ export const BarkerEdge = memo(function BarkerEdge({
   selected,
   data,
 }: EdgeProps<BarkerEdgeType>) {
+  const te = useT().edge;
   const { screenToFlowPosition } = useReactFlow();
   const setRoute = useDiagramStore((s) => s.setRelationshipRoute);
   const sourceRect = rectOf(useInternalNode(source));
@@ -357,21 +359,21 @@ export const BarkerEdge = memo(function BarkerEdge({
           style={{ cursor: laneCursor }}
           {...segmentHandlers("lane", lane?.axis === "x")}
         >
-          <title>끌어서 꺾인 위치 옮기기 · 더블클릭하면 자동 경로</title>
+          <title>{te.dragBend}</title>
         </rect>
       ) : null}
       {/* 시작점·끝점 손잡이: 끌면 카드 테두리를 따라 옮겨진다 */}
       <g className="erd-end-handle nopan nodrag" {...endHandlers("from", sourceRect)}>
         {/* 보이는 원보다 넓은 투명 원이 잡는 범위다 */}
         <circle className="erd-grip-hit" cx={sGrip.x} cy={sGrip.y} r={END_GRIP_HIT}>
-          <title>끌어서 시작점 옮기기 · 더블클릭하면 자동 위치</title>
+          <title>{te.dragStart}</title>
         </circle>
         <circle className={gripClass("erd-end-grip")} cx={sGrip.x} cy={sGrip.y} r={5} />
       </g>
       <g className="erd-end-handle nopan nodrag" {...endHandlers("to", targetRect)}>
         {/* 보이는 원보다 넓은 투명 원이 잡는 범위다 */}
         <circle className="erd-grip-hit" cx={tGrip.x} cy={tGrip.y} r={END_GRIP_HIT}>
-          <title>끌어서 끝점 옮기기 · 더블클릭하면 자동 위치</title>
+          <title>{te.dragEnd}</title>
         </circle>
         <circle className={gripClass("erd-end-grip")} cx={tGrip.x} cy={tGrip.y} r={5} />
       </g>

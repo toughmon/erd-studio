@@ -7,6 +7,7 @@
 //! 세션(에이전트 프로세스)은 요청 사이에 살려 두어 대화가 이어진다. 보안 원칙은 가져오기와 같다:
 //! 파일·터미널 기능 없음, 빈 임시 작업 폴더, MCP 서버 없음, 도구를 쓰려 하면 그 즉시 중단.
 
+use crate::i18n::pick;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -257,7 +258,9 @@ pub fn run_chat(
         });
     }
     let Some(s) = session.as_mut() else {
-        return Err(AppError::Agent("세션을 시작하지 못했습니다".to_string()));
+        return Err(AppError::Agent(
+            pick("세션을 시작하지 못했습니다", "Could not start a session").to_string(),
+        ));
     };
 
     let changed = s.last_model.as_deref() != Some(model.as_str());
@@ -365,7 +368,7 @@ fn run_turn(
 
     let stop_for_tool = |title: Option<&str>, tool_used: &mut Option<String>| {
         if tool_used.is_none() {
-            let title = title.unwrap_or("이름 없는 도구");
+            let title = title.unwrap_or(pick("이름 없는 도구", "unnamed tool"));
             *tool_used = Some(title.chars().take(120).collect());
             cancel.cancel();
         }
@@ -452,12 +455,17 @@ fn run_turn(
     }
     if overflow {
         return Err(AppError::AgentOutput(
-            "에이전트 응답이 너무 길어 중간에 멈췄습니다. 요청을 나눠서 보내세요".to_string(),
+            pick(
+                "에이전트 응답이 너무 길어 중간에 멈췄습니다. 요청을 나눠서 보내세요",
+                "The agent's reply was too long and was stopped. Split the request",
+            )
+            .to_string(),
         ));
     }
     if too_many {
-        return Err(AppError::AgentOutput(format!(
-            "한 번에 받을 수 있는 명령({MAX_OPS_PER_TURN}개)을 넘어 멈췄습니다. 요청을 나눠서 보내세요"
+        return Err(AppError::AgentOutput(tr!(
+            "한 번에 받을 수 있는 명령({MAX_OPS_PER_TURN}개)을 넘어 멈췄습니다. 요청을 나눠서 보내세요",
+            "Stopped after the most commands one request can apply ({MAX_OPS_PER_TURN}). Split the request"
         )));
     }
     if cancel.is_cancelled() {
@@ -467,18 +475,31 @@ fn run_turn(
     match outcome.get("stopReason").and_then(Value::as_str) {
         Some("end_turn") => Ok(result),
         Some("max_tokens") => Err(AppError::AgentOutput(
-            "응답이 최대 길이를 넘어 중간에 잘렸습니다. 요청을 나눠서 보내세요".to_string(),
+            pick(
+                "응답이 최대 길이를 넘어 중간에 잘렸습니다. 요청을 나눠서 보내세요",
+                "The reply went over the maximum length and was cut off. Split the request",
+            )
+            .to_string(),
         )),
         Some("cancelled") => Err(AppError::Cancelled),
         Some("refusal") => Err(AppError::Agent(
-            "에이전트가 요청을 거절했습니다".to_string(),
+            pick(
+                "에이전트가 요청을 거절했습니다",
+                "The agent refused the request",
+            )
+            .to_string(),
         )),
         Some("max_turn_requests") => Err(AppError::Agent(
-            "에이전트가 허용된 처리 단계 수를 넘었습니다".to_string(),
+            pick(
+                "에이전트가 허용된 처리 단계 수를 넘었습니다",
+                "The agent went over the allowed number of turns",
+            )
+            .to_string(),
         )),
-        other => Err(AppError::Agent(format!(
+        other => Err(AppError::Agent(tr!(
             "알 수 없는 종료 사유: {}",
-            other.unwrap_or("없음")
+            "Unknown stop reason: {}",
+            other.unwrap_or(pick("없음", "none"))
         ))),
     }
 }
@@ -597,7 +618,7 @@ Ground rules:
 
 How to reply:
 1. When the request needs changes, write one fenced code block tagged ops that holds one operation per line. Operations run in order, each on the result of the previous ones.
-2. After the block, tell the user in a few short lines what you changed, in the user's language (usually Korean). Mention any assumption you made.
+2. After the block, tell the user in a few short lines what you changed, in the language the user wrote the request in. Mention any assumption you made.
 3. When the request is a question, or too unclear to act on, answer or ask without an ops block.
 4. Never repeat the whole document.
 

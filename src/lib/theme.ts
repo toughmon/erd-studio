@@ -12,12 +12,6 @@ export type Theme = "light" | "dark";
 
 const STORAGE_KEY = "erd-studio:theme";
 
-export const THEME_LABEL: Record<ThemePref, string> = {
-  system: "시스템",
-  light: "라이트",
-  dark: "다크",
-};
-
 /** 버튼을 누를 때마다 넘어가는 순서 */
 export const NEXT_THEME: Record<ThemePref, ThemePref> = {
   system: "light",

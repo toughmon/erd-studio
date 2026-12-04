@@ -5,6 +5,7 @@ import type { Position } from "../bindings/Position";
 import type { SourceKind } from "../bindings/SourceKind";
 import { placeAgentTables } from "./agentPlacement";
 import { sameName } from "./barker";
+import { tr } from "../i18n";
 import * as edit from "./edit";
 import { autoArrange, canvasAspect, routeOf, withLayout } from "./layout";
 
@@ -271,17 +272,16 @@ const freshDocumentState = {
   agentBase: null as ErdDocument | null,
 };
 
-const AGENT_BUSY_NOTICE: Notice = {
-  tone: "info",
-  title: "에이전트가 수정하는 동안에는 직접 고칠 수 없습니다",
-  lines: ["끝날 때까지 기다리거나 에이전트 패널에서 중지하세요"],
-};
+function agentBusyNotice(): Notice {
+  const t = tr().notices;
+  return { tone: "info", title: t.agentBusyTitle, lines: [t.agentBusyLine] };
+}
 
 export const useDiagramStore = create<DiagramState>()((set, get) => {
   /** 문서를 바꾸고 되돌리기 기록을 남긴다. 에이전트가 고치는 중에는 받지 않는다 */
   const commit = (doc: ErdDocument, key?: string, extra?: Partial<DiagramState>) =>
     set((s) => {
-      if (s.agentBusy) return s.document === doc ? {} : { notice: AGENT_BUSY_NOTICE };
+      if (s.agentBusy) return s.document === doc ? {} : { notice: agentBusyNotice() };
       const now = Date.now();
       const coalesce = !!key && s.lastEdit?.key === key && now - s.lastEdit.at < COALESCE_MS;
       return {
@@ -301,10 +301,10 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
   /** 에이전트가 고치는 중이면 알리고 true. 편집 동작은 시작할 때 이것으로 막는다 */
   const agentBusy = () => {
     if (!get().agentBusy) return false;
-    set({ notice: AGENT_BUSY_NOTICE });
+    set({ notice: agentBusyNotice() });
     return true;
   };
-  const BUSY_ERROR = "에이전트가 수정하는 중입니다";
+  const busyError = () => tr().notices.agentBusyError;
 
   return {
     screen: "start",
@@ -384,7 +384,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
 
     undo: () =>
       set((s) => {
-        if (s.agentBusy) return { notice: AGENT_BUSY_NOTICE };
+        if (s.agentBusy) return { notice: agentBusyNotice() };
         const prev = s.past.at(-1);
         if (!prev) return {};
         const document = { ...prev, view: s.document.view };
@@ -401,7 +401,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
 
     redo: () =>
       set((s) => {
-        if (s.agentBusy) return { notice: AGENT_BUSY_NOTICE };
+        if (s.agentBusy) return { notice: agentBusyNotice() };
         const next = s.future[0];
         if (!next) return {};
         const document = { ...next, view: s.document.view };
@@ -430,7 +430,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     renameTable: (from, to) => {
-      if (agentBusy()) return BUSY_ERROR;
+      if (agentBusy()) return busyError();
       const r = edit.renameTable(get().document, from, to);
       if (!r.ok) return r.error;
       if (r.doc === get().document) return null;
@@ -471,11 +471,8 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
         fitRequest: s.fitRequest + 1,
         notice: {
           tone: "info",
-          title: `테이블 ${doc.tables.length}개를 다시 배치했습니다`,
-          lines: [
-            ...(routed > 0 ? [`직접 옮긴 관계선 ${routed}개는 자동 경로로 돌렸습니다`] : []),
-            "되돌리려면 ⌘Z / Ctrl+Z",
-          ],
+          title: tr().notices.arranged(doc.tables.length),
+          lines: [...(routed > 0 ? [tr().notices.routesReset(routed)] : []), tr().common.undoHint],
         },
       }));
     },
@@ -535,11 +532,11 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
         .map((r) => `${r.from.table}.${r.from.columns.join(", ")}`);
       commit(edit.deleteTable(doc, name), undefined, { selection: null });
       const lines: string[] = [];
-      if (touching.length > 0) lines.push(`연결된 관계 ${touching.length}개도 함께 지웠습니다`);
-      if (leftFks.length > 0)
-        lines.push(`자식 테이블의 FK 컬럼은 남겨 두었습니다: ${leftFks.join(" · ")}`);
-      lines.push("되돌리려면 ⌘Z / Ctrl+Z");
-      set({ notice: { tone: "info", title: `${name} 테이블을 지웠습니다`, lines } });
+      const t = tr();
+      if (touching.length > 0) lines.push(t.notices.relationsRemoved(touching.length));
+      if (leftFks.length > 0) lines.push(t.notices.fksKept(leftFks.join(" · ")));
+      lines.push(t.common.undoHint);
+      set({ notice: { tone: "info", title: t.notices.tableDeleted(name), lines } });
     },
 
     addColumn: (table) => {
@@ -554,7 +551,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     updateColumn: (table, index, patch) => {
-      if (agentBusy()) return BUSY_ERROR;
+      if (agentBusy()) return busyError();
       const r = edit.updateColumn(get().document, table, index, patch);
       if (!r.ok) return r.error;
       commit(r.doc, `column:${table}:${index}:${Object.keys(patch).join(",")}`);
@@ -578,15 +575,15 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
         set({
           notice: {
             tone: "info",
-            title: `이 컬럼을 쓰던 관계 ${r.removedRelationships}개도 함께 지웠습니다`,
-            lines: ["되돌리려면 ⌘Z / Ctrl+Z"],
+            title: tr().notices.columnRelationsRemoved(r.removedRelationships),
+            lines: [tr().common.undoHint],
           },
         });
       }
     },
 
     connect: (parent, child) => {
-      if (agentBusy()) return BUSY_ERROR;
+      if (agentBusy()) return busyError();
       const r = edit.connectTables(get().document, parent, child, get().relationKind);
       if (!r.ok) return r.error;
       commit(r.doc, undefined, {
@@ -598,11 +595,8 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
         set({
           notice: {
             tone: "info",
-            title: `${child}에서 ${parent}를 가리키는 관계가 이미 있어 FK를 하나 더 만들었습니다`,
-            lines: [
-              `새 FK 컬럼: ${r.fkColumns.join(", ")} (작성자·수정자처럼 역할이 다르면 이름을 바꾸세요)`,
-              "실수였다면 ⌘Z / Ctrl+Z",
-            ],
+            title: tr().notices.extraFk(child, parent),
+            lines: [tr().notices.extraFkLine(r.fkColumns.join(", ")), tr().notices.mistakeUndo],
           },
         });
       }
@@ -610,7 +604,7 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
     },
 
     updateRelationship: (index, patch) => {
-      if (agentBusy()) return BUSY_ERROR;
+      if (agentBusy()) return busyError();
       const r = edit.updateRelationship(get().document, index, patch);
       if (!r.ok) return r.error;
       commit(r.doc);
@@ -645,17 +639,14 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
         for (const name of selection.tables) doc = edit.deleteTable(doc, name);
         const removed = before - doc.relationships.length;
         commit(doc, undefined, { selection: null });
-        const parts = [
-          selection.tables.length > 0 ? `테이블 ${selection.tables.length}개` : null,
-          selection.notes.length > 0 ? `메모 ${selection.notes.length}개` : null,
-        ].filter(Boolean);
+        const t = tr();
         set({
           notice: {
             tone: "info",
-            title: `${parts.join(", ")}를 지웠습니다`,
+            title: t.notices.deletedItems(selection.tables.length, selection.notes.length),
             lines: [
-              ...(removed > 0 ? [`연결된 관계 ${removed}개도 함께 지웠습니다`] : []),
-              "되돌리려면 ⌘Z / Ctrl+Z",
+              ...(removed > 0 ? [t.notices.relationsRemoved(removed)] : []),
+              t.common.undoHint,
             ],
           },
         });

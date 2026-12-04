@@ -1,5 +1,6 @@
 import { CircleAlert, Info, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useT } from "../i18n";
 import { type Notice, useDiagramStore } from "../model/store";
 
 const MAX_LINES = 6;
@@ -15,6 +16,7 @@ export function noticeDuration(notice: Notice): number {
  * 파일 열기·저장 실패 시 검증 문제를 경로와 함께 보여 준다.
  */
 export function NoticeToast() {
+  const t = useT();
   const notice = useDiagramStore((s) => s.notice);
   const dismiss = useDiagramStore((s) => s.dismissNotice);
   const [hovered, setHovered] = useState(false);
@@ -53,7 +55,7 @@ export function NoticeToast() {
             dismiss();
           }}
           className="rounded p-0.5 text-ink-3 hover:bg-hover hover:text-ink"
-          aria-label="닫기"
+          aria-label={t.common.close}
         >
           <X size={14} />
         </button>
@@ -65,7 +67,9 @@ export function NoticeToast() {
               {line}
             </li>
           ))}
-          {lines.length > MAX_LINES ? <li>외 {lines.length - MAX_LINES}건</li> : null}
+          {lines.length > MAX_LINES ? (
+            <li>{t.notices.toastMore(lines.length - MAX_LINES)}</li>
+          ) : null}
         </ul>
       ) : null}
     </div>

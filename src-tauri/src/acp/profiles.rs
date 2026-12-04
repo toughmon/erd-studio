@@ -4,6 +4,7 @@
 //! 로그인된 계정과 함께 보여 주고, 고른 폴더로 에이전트를 실행한다.
 //! 화면은 여기서 만든 id만 넘길 수 있다 (임의 경로를 환경 변수로 넘기지 못하게).
 
+use crate::i18n::pick;
 use std::fs::File;
 use std::io::BufReader;
 use std::path::{Path, PathBuf};
@@ -60,7 +61,7 @@ fn list_in(home: &Path) -> Vec<FoundProfile> {
     found.push(FoundProfile {
         profile: AgentProfile {
             id: DEFAULT_ID.to_string(),
-            source: "기본".to_string(),
+            source: pick("기본", "default").to_string(),
             email,
             organization,
         },

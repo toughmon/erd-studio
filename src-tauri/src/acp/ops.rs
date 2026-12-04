@@ -6,6 +6,7 @@
 //! 명령은 신뢰하지 않는 입력이다. 문서 사본에 적용한 뒤 `validate`를 통과해야만 반영하고,
 //! 실패하면 문서는 그대로 두고 이유를 돌려준다 (에이전트에게 고쳐 달라고 다시 보낸다).
 
+use crate::i18n::{count, english, pick};
 use serde::{Deserialize, Deserializer};
 
 use crate::model::{
@@ -163,7 +164,8 @@ pub struct RelationshipPatch {
 
 /// 명령 한 줄을 읽는다
 pub fn parse(line: &str) -> Result<EditOp, String> {
-    serde_json::from_str(line).map_err(|e| format!("명령 형식이 잘못됐습니다: {e}"))
+    serde_json::from_str(line)
+        .map_err(|e| tr!("명령 형식이 잘못됐습니다: {e}", "Malformed command: {e}"))
 }
 
 /// 명령을 적용한다. 성공하면 화면에 보일 한 줄 요약을, 실패하면 이유를 돌려준다.
@@ -174,7 +176,7 @@ pub fn apply(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String> {
     let issues = validate(&next);
     if let Some(first) = issues.first() {
         let more = if issues.len() > 1 {
-            format!(" 외 {}건", issues.len() - 1)
+            tr!(" 외 {}건", " and {} more", issues.len() - 1)
         } else {
             String::new()
         };
@@ -189,7 +191,7 @@ fn table_index(doc: &ErdDocument, name: &str) -> Result<usize, String> {
     doc.tables
         .iter()
         .position(|t| same_name(&t.name, name))
-        .ok_or_else(|| format!("없는 테이블입니다: {name}"))
+        .ok_or_else(|| tr!("없는 테이블입니다: {name}", "No such table: {name}"))
 }
 
 fn column_index(table: &Table, name: &str) -> Result<usize, String> {
@@ -197,7 +199,13 @@ fn column_index(table: &Table, name: &str) -> Result<usize, String> {
         .columns
         .iter()
         .position(|c| same_name(&c.name, name))
-        .ok_or_else(|| format!("{} 테이블에 없는 컬럼입니다: {name}", table.name))
+        .ok_or_else(|| {
+            tr!(
+                "{} 테이블에 없는 컬럼입니다: {name}",
+                "Table {} has no column {name}",
+                table.name
+            )
+        })
 }
 
 fn non_empty(value: Option<String>) -> Option<String> {
@@ -221,13 +229,15 @@ fn relationship_index(doc: &ErdDocument, from: &RelationshipEnd) -> Result<usize
         .collect();
     match found.as_slice() {
         [i] => Ok(*i),
-        [] => Err(format!(
+        [] => Err(tr!(
             "관계를 찾지 못했습니다: {}({})",
+            "Relationship not found: {}({})",
             from.table,
             from.columns.join(", ")
         )),
-        _ => Err(format!(
+        _ => Err(tr!(
             "같은 FK 컬럼을 쓰는 관계가 여러 개입니다: {}({})",
+            "Several relationships use the same FK columns: {}({})",
             from.table,
             from.columns.join(", ")
         )),
@@ -264,7 +274,10 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             color,
         } => {
             if doc.tables.iter().any(|t| same_name(&t.name, name)) {
-                return Err(format!("이미 있는 테이블입니다: {name}"));
+                return Err(tr!(
+                    "이미 있는 테이블입니다: {name}",
+                    "The table already exists: {name}"
+                ));
             }
             doc.tables.push(Table {
                 name: name.trim().to_string(),
@@ -275,7 +288,12 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                 options: None,
                 color: *color,
             });
-            Ok(format!("+ 테이블 {name} (컬럼 {}개)", columns.len()))
+            let n = columns.len();
+            Ok(if english() {
+                format!("+ table {name} ({})", count(n, "column"))
+            } else {
+                format!("+ 테이블 {name} (컬럼 {n}개)")
+            })
         }
 
         EditOp::UpdateTable { table, set } => {
@@ -286,7 +304,9 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                 && new_name != old
             {
                 if new_name.is_empty() {
-                    return Err("테이블 이름이 비어 있습니다".to_string());
+                    return Err(
+                        pick("테이블 이름이 비어 있습니다", "The table name is empty").to_string(),
+                    );
                 }
                 if doc
                     .tables
@@ -294,28 +314,35 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                     .enumerate()
                     .any(|(i, t)| i != ti && same_name(&t.name, new_name))
                 {
-                    return Err(format!("이미 있는 테이블입니다: {new_name}"));
+                    return Err(tr!(
+                        "이미 있는 테이블입니다: {new_name}",
+                        "The table already exists: {new_name}"
+                    ));
                 }
                 rename_table(doc, ti, new_name);
-                changed.push(format!("이름 → {new_name}"));
+                changed.push(tr!("이름 → {new_name}", "name → {new_name}"));
             }
             let t = &mut doc.tables[ti];
             if let Some(v) = &set.logical_name {
                 t.logical_name = non_empty(v.clone());
-                changed.push("논리명".to_string());
+                changed.push(pick("논리명", "logical name").to_string());
             }
             if let Some(v) = &set.comment {
                 t.comment = non_empty(v.clone());
-                changed.push("설명".to_string());
+                changed.push(pick("설명", "description").to_string());
             }
             if let Some(v) = set.color {
                 t.color = v;
-                changed.push("색".to_string());
+                changed.push(pick("색", "color").to_string());
             }
             if changed.is_empty() {
-                return Err("바꿀 항목이 없습니다".to_string());
+                return Err(pick("바꿀 항목이 없습니다", "Nothing to change").to_string());
             }
-            Ok(format!("~ 테이블 {old}: {}", changed.join(", ")))
+            Ok(tr!(
+                "~ 테이블 {old}: {}",
+                "~ table {old}: {}",
+                changed.join(", ")
+            ))
         }
 
         EditOp::DeleteTable { table } => {
@@ -327,9 +354,13 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             doc.layout.remove(&name);
             let removed = before - doc.relationships.len();
             Ok(if removed > 0 {
-                format!("- 테이블 {name} (관계 {removed}개 함께)")
+                if english() {
+                    format!("- table {name} (with {})", count(removed, "relationship"))
+                } else {
+                    format!("- 테이블 {name} (관계 {removed}개 함께)")
+                }
             } else {
-                format!("- 테이블 {name}")
+                tr!("- 테이블 {name}", "- table {name}")
             })
         }
 
@@ -342,15 +373,23 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             let ti = table_index(doc, table)?;
             let t = &mut doc.tables[ti];
             if t.columns.iter().any(|c| same_name(&c.name, &column.name)) {
-                return Err(format!(
+                return Err(tr!(
                     "{} 테이블에 이미 있는 컬럼입니다: {}",
-                    t.name, column.name
+                    "Table {} already has column {}",
+                    t.name,
+                    column.name
                 ));
             }
             let at = insert_position(t, after.as_deref(), *first, t.columns.len())?;
             let mut column = column.clone();
             column.name = column.name.trim().to_string();
-            let label = format!("+ 컬럼 {}.{} {}", t.name, column.name, column.data_type);
+            let label = tr!(
+                "+ 컬럼 {}.{} {}",
+                "+ column {}.{} {}",
+                t.name,
+                column.name,
+                column.data_type
+            );
             t.columns.insert(at, column);
             Ok(label)
         }
@@ -365,7 +404,9 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                 && new_name != old
             {
                 if new_name.is_empty() {
-                    return Err("컬럼 이름이 비어 있습니다".to_string());
+                    return Err(
+                        pick("컬럼 이름이 비어 있습니다", "The column name is empty").to_string(),
+                    );
                 }
                 if doc.tables[ti]
                     .columns
@@ -373,33 +414,48 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                     .enumerate()
                     .any(|(i, c)| i != ci && same_name(&c.name, new_name))
                 {
-                    return Err(format!(
-                        "{table_name} 테이블에 이미 있는 컬럼입니다: {new_name}"
+                    return Err(tr!(
+                        "{table_name} 테이블에 이미 있는 컬럼입니다: {new_name}",
+                        "Table {table_name} already has column {new_name}"
                     ));
                 }
                 rename_column(doc, ti, ci, new_name);
-                changed.push(format!("이름 → {new_name}"));
+                changed.push(tr!("이름 → {new_name}", "name → {new_name}"));
             }
             let c = &mut doc.tables[ti].columns[ci];
             if let Some(v) = &set.logical_name {
                 c.logical_name = non_empty(v.clone());
-                changed.push("논리명".to_string());
+                changed.push(pick("논리명", "logical name").to_string());
             }
             if let Some(v) = &set.data_type {
                 c.data_type = v.trim().to_string();
-                changed.push(format!("타입 {}", c.data_type));
+                changed.push(tr!("타입 {}", "type {}", c.data_type));
             }
             if let Some(v) = set.pk {
                 c.pk = v;
-                changed.push(if v { "PK" } else { "PK 해제" }.to_string());
+                changed.push(if v { "PK" } else { pick("PK 해제", "not PK") }.to_string());
             }
             if let Some(v) = set.nullable {
                 c.nullable = v;
-                changed.push(if v { "NULL 허용" } else { "NOT NULL" }.to_string());
+                changed.push(
+                    if v {
+                        pick("NULL 허용", "NULL allowed")
+                    } else {
+                        "NOT NULL"
+                    }
+                    .to_string(),
+                );
             }
             if let Some(v) = set.unique {
                 c.unique = v;
-                changed.push(if v { "UNIQUE" } else { "UNIQUE 해제" }.to_string());
+                changed.push(
+                    if v {
+                        "UNIQUE"
+                    } else {
+                        pick("UNIQUE 해제", "not UNIQUE")
+                    }
+                    .to_string(),
+                );
             }
             if let Some(v) = set.auto_increment {
                 c.auto_increment = v;
@@ -407,23 +463,27 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                     if v {
                         "AUTO_INCREMENT"
                     } else {
-                        "AUTO_INCREMENT 해제"
+                        pick("AUTO_INCREMENT 해제", "no AUTO_INCREMENT")
                     }
                     .to_string(),
                 );
             }
             if let Some(v) = &set.default {
                 c.default = non_empty(v.clone());
-                changed.push("기본값".to_string());
+                changed.push(pick("기본값", "default").to_string());
             }
             if let Some(v) = &set.comment {
                 c.comment = non_empty(v.clone());
-                changed.push("설명".to_string());
+                changed.push(pick("설명", "description").to_string());
             }
             if changed.is_empty() {
-                return Err("바꿀 항목이 없습니다".to_string());
+                return Err(pick("바꿀 항목이 없습니다", "Nothing to change").to_string());
             }
-            Ok(format!("~ 컬럼 {table_name}.{old}: {}", changed.join(", ")))
+            Ok(tr!(
+                "~ 컬럼 {table_name}.{old}: {}",
+                "~ column {table_name}.{old}: {}",
+                changed.join(", ")
+            ))
         }
 
         EditOp::MoveColumn {
@@ -436,7 +496,11 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             let t = &mut doc.tables[ti];
             let ci = column_index(t, column)?;
             if after.as_deref().is_some_and(|a| same_name(a, column)) {
-                return Err("자기 자신 뒤로는 옮길 수 없습니다".to_string());
+                return Err(pick(
+                    "자기 자신 뒤로는 옮길 수 없습니다",
+                    "A column cannot be moved after itself",
+                )
+                .to_string());
             }
             let moved = t.columns.remove(ci);
             let at = match insert_position(t, after.as_deref(), *first, t.columns.len()) {
@@ -446,7 +510,12 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                     return Err(e);
                 }
             };
-            let label = format!("~ 컬럼 순서 {}.{}", t.name, moved.name);
+            let label = tr!(
+                "~ 컬럼 순서 {}.{}",
+                "~ column order {}.{}",
+                t.name,
+                moved.name
+            );
             t.columns.insert(at, moved);
             Ok(label)
         }
@@ -469,9 +538,16 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             doc.relationships.retain(|r| !uses(&r.from) && !uses(&r.to));
             let removed = before - doc.relationships.len();
             Ok(if removed > 0 {
-                format!("- 컬럼 {table_name}.{name} (관계 {removed}개 함께)")
+                if english() {
+                    format!(
+                        "- column {table_name}.{name} (with {})",
+                        count(removed, "relationship")
+                    )
+                } else {
+                    format!("- 컬럼 {table_name}.{name} (관계 {removed}개 함께)")
+                }
             } else {
-                format!("- 컬럼 {table_name}.{name}")
+                tr!("- 컬럼 {table_name}.{name}", "- column {table_name}.{name}")
             })
         }
 
@@ -485,7 +561,11 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             on_update,
         } => {
             if relationship_index(doc, from).is_ok() {
-                return Err(format!("이미 있는 관계입니다: {}", end_label(from)));
+                return Err(tr!(
+                    "이미 있는 관계입니다: {}",
+                    "The relationship already exists: {}",
+                    end_label(from)
+                ));
             }
             doc.relationships.push(Relationship {
                 from: from.clone(),
@@ -497,7 +577,12 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                 on_update: *on_update,
                 route: None,
             });
-            Ok(format!("+ 관계 {} → {}", end_label(from), end_label(to)))
+            Ok(tr!(
+                "+ 관계 {} → {}",
+                "+ relationship {} → {}",
+                end_label(from),
+                end_label(to)
+            ))
         }
 
         EditOp::UpdateRelationship { from, set } => {
@@ -516,11 +601,18 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             }
             if let Some(v) = set.identifying {
                 r.identifying = v;
-                changed.push(if v { "식별" } else { "비식별" }.to_string());
+                changed.push(
+                    if v {
+                        pick("식별", "identifying")
+                    } else {
+                        pick("비식별", "non-identifying")
+                    }
+                    .to_string(),
+                );
             }
             if let Some(v) = set.optionality {
                 r.optionality = v;
-                changed.push("선택성".to_string());
+                changed.push(pick("선택성", "optionality").to_string());
             }
             if let Some(v) = set.on_delete {
                 r.on_delete = v;
@@ -531,10 +623,11 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                 changed.push("ON UPDATE".to_string());
             }
             if changed.is_empty() {
-                return Err("바꿀 항목이 없습니다".to_string());
+                return Err(pick("바꿀 항목이 없습니다", "Nothing to change").to_string());
             }
-            Ok(format!(
+            Ok(tr!(
                 "~ 관계 {} → {}: {}",
+                "~ relationship {} → {}: {}",
                 end_label(&r.from),
                 r.to.table,
                 changed.join(", ")
@@ -544,22 +637,34 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
         EditOp::DeleteRelationship { from } => {
             let ri = relationship_index(doc, from)?;
             let r = doc.relationships.remove(ri);
-            Ok(format!("- 관계 {} → {}", end_label(&r.from), r.to.table))
+            Ok(tr!(
+                "- 관계 {} → {}",
+                "- relationship {} → {}",
+                end_label(&r.from),
+                r.to.table
+            ))
         }
 
         EditOp::AddIndex { table, index } => {
             let ti = table_index(doc, table)?;
             let t = &mut doc.tables[ti];
             if t.indexes.iter().any(|i| same_name(&i.name, &index.name)) {
-                return Err(format!(
+                return Err(tr!(
                     "{} 테이블에 이미 있는 인덱스입니다: {}",
-                    t.name, index.name
+                    "Table {} already has index {}",
+                    t.name,
+                    index.name
                 ));
             }
             t.indexes.push(index.clone());
-            Ok(format!(
+            Ok(tr!(
                 "+ {}인덱스 {}.{} ({})",
-                if index.unique { "유니크 " } else { "" },
+                "+ {}index {}.{} ({})",
+                if index.unique {
+                    pick("유니크 ", "unique ")
+                } else {
+                    ""
+                },
                 t.name,
                 index.name,
                 index.columns.join(", ")
@@ -573,9 +678,15 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                 .indexes
                 .iter()
                 .position(|i| same_name(&i.name, name))
-                .ok_or_else(|| format!("{} 테이블에 없는 인덱스입니다: {name}", t.name))?;
+                .ok_or_else(|| {
+                    tr!(
+                        "{} 테이블에 없는 인덱스입니다: {name}",
+                        "Table {} has no index {name}",
+                        t.name
+                    )
+                })?;
             let removed = t.indexes.remove(ii);
-            Ok(format!("- 인덱스 {}.{}", t.name, removed.name))
+            Ok(tr!("- 인덱스 {}.{}", "- index {}.{}", t.name, removed.name))
         }
     }
 }

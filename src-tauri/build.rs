@@ -16,6 +16,7 @@ fn main() {
             "agent_chat",
             "agent_chat_cancel",
             "agent_chat_reset",
+            "set_locale",
             "set_unsaved",
             "set_window_theme",
             "set_window_fullscreen",

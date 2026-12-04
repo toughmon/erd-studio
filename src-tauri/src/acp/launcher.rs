@@ -4,6 +4,7 @@
 //! 1. `claude-agent-acp`가 PATH에 있으면 그대로 실행한다 (사내 배포 시 권장).
 //! 2. 없으면 `npx`로 버전을 고정한 어댑터 패키지를 실행한다 (처음 한 번 npm에서 내려받는다).
 
+use crate::i18n::pick;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -65,7 +66,11 @@ pub fn resolve() -> Result<Launcher, String> {
             config_dir: ConfigDir::Inherit,
         });
     }
-    Err("Node.js(npx)를 찾지 못했습니다. Node.js 22 이상과 Claude Code를 설치하세요".to_string())
+    Err(pick(
+        "Node.js(npx)를 찾지 못했습니다. Node.js 22 이상과 Claude Code를 설치하세요",
+        "Node.js (npx) was not found. Install Node.js 22 or later and Claude Code",
+    )
+    .to_string())
 }
 
 /// PATH의 디렉터리에서만 찾는다 (현재 디렉터리는 보지 않는다)

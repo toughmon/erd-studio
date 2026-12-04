@@ -21,6 +21,7 @@ pub mod profiles;
 pub mod prompt;
 pub mod rpc;
 
+use crate::i18n::pick;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -304,7 +305,11 @@ fn start_session(
     connected: &mut dyn FnMut(String),
 ) -> Result<(AgentProcess, String), AppError> {
     let mut agent = AgentProcess::spawn(launcher, workdir).map_err(|e| {
-        AppError::AgentUnavailable(format!("{}을(를) 실행하지 못했습니다: {e}", launcher.label))
+        AppError::AgentUnavailable(tr!(
+            "{}을(를) 실행하지 못했습니다: {e}",
+            "Could not run {}: {e}",
+            launcher.label
+        ))
     })?;
     let mut ignore = |_: Inbound<'_>| None;
 
@@ -332,9 +337,10 @@ fn start_session(
         .map_err(rpc_error)?;
     let version = init.get("protocolVersion").and_then(Value::as_u64);
     if version != Some(1) {
-        return Err(AppError::Agent(format!(
+        return Err(AppError::Agent(tr!(
             "지원하지 않는 ACP 버전입니다: {}",
-            version.map_or("없음".to_string(), |v| v.to_string())
+            "Unsupported ACP version: {}",
+            version.map_or(pick("없음", "none").to_string(), |v| v.to_string())
         )));
     }
     connected(agent_label(&init));
@@ -352,7 +358,15 @@ fn start_session(
     let session_id = session
         .get("sessionId")
         .and_then(Value::as_str)
-        .ok_or_else(|| AppError::Agent("에이전트가 세션 ID를 주지 않았습니다".to_string()))?
+        .ok_or_else(|| {
+            AppError::Agent(
+                pick(
+                    "에이전트가 세션 ID를 주지 않았습니다",
+                    "The agent did not return a session ID",
+                )
+                .to_string(),
+            )
+        })?
         .to_string();
     Ok((agent, session_id))
 }
@@ -369,7 +383,7 @@ pub fn launcher_for(profile: Option<&str>) -> Result<Launcher, AppError> {
             Some(Some(dir)) => launcher::ConfigDir::Dir(dir),
             None => {
                 return Err(AppError::Agent(
-                    "선택한 Claude Code 계정을 찾지 못했습니다. 계정 목록을 다시 확인하세요"
+                    pick("선택한 Claude Code 계정을 찾지 못했습니다. 계정 목록을 다시 확인하세요", "The selected Claude Code account was not found. Check the account list again")
                         .to_string(),
                 ));
             }
@@ -418,7 +432,7 @@ fn run_turn(
     let mut tool_used: Option<String> = None;
     let stop_for_tool = |title: Option<&str>, tool_used: &mut Option<String>| {
         if tool_used.is_none() {
-            let title = title.unwrap_or("이름 없는 도구");
+            let title = title.unwrap_or(pick("이름 없는 도구", "unnamed tool"));
             *tool_used = Some(title.chars().take(120).collect());
             cancel.cancel();
         }
@@ -493,14 +507,20 @@ fn run_turn(
         &mut handler,
     );
     if let Some(tool) = tool_used {
-        return Err(AppError::Agent(format!(
+        return Err(AppError::Agent(tr!(
             "에이전트가 도구를 쓰려고 해서 가져오기를 중단했습니다 ({tool}). \
-             입력 내용에 에이전트에게 보내는 지시문이 섞여 있지 않은지 확인하세요"
+             입력 내용에 에이전트에게 보내는 지시문이 섞여 있지 않은지 확인하세요",
+            "The agent tried to use a tool, so the import was stopped ({tool}). \
+             Check that the input does not contain instructions aimed at the agent"
         )));
     }
     if overflow {
         return Err(AppError::AgentOutput(
-            "에이전트 응답이 너무 깁니다. 스크립트를 나눠서 가져오세요".to_string(),
+            pick(
+                "에이전트 응답이 너무 깁니다. 스크립트를 나눠서 가져오세요",
+                "The agent's reply is too long. Split the script and import it in parts",
+            )
+            .to_string(),
         ));
     }
     if cancel.is_cancelled() {
@@ -510,18 +530,27 @@ fn run_turn(
     match result.get("stopReason").and_then(Value::as_str) {
         Some("end_turn") => Ok(reply),
         Some("max_tokens") => Err(AppError::AgentOutput(
-            "응답이 최대 길이를 넘어 중간에 잘렸습니다. 스크립트를 나눠서 가져오세요".to_string(),
+            pick(
+                "응답이 최대 길이를 넘어 중간에 잘렸습니다. 스크립트를 나눠서 가져오세요",
+                "The reply went over the maximum length and was cut off. Split the script and import it in parts",
+            )
+            .to_string(),
         )),
         Some("cancelled") => Err(AppError::Cancelled),
         Some("refusal") => Err(AppError::Agent(
-            "에이전트가 요청을 거절했습니다".to_string(),
+            pick("에이전트가 요청을 거절했습니다", "The agent refused the request").to_string(),
         )),
         Some("max_turn_requests") => Err(AppError::Agent(
-            "에이전트가 허용된 처리 단계 수를 넘었습니다".to_string(),
+            pick(
+                "에이전트가 허용된 처리 단계 수를 넘었습니다",
+                "The agent went over the allowed number of turns",
+            )
+            .to_string(),
         )),
-        other => Err(AppError::Agent(format!(
+        other => Err(AppError::Agent(tr!(
             "알 수 없는 종료 사유: {}",
-            other.unwrap_or("없음")
+            "Unknown stop reason: {}",
+            other.unwrap_or(pick("없음", "none"))
         ))),
     }
 }
@@ -590,7 +619,11 @@ fn check_reply(reply: &str, existing: &[ExistingTable]) -> Result<ErdDocument, P
     }
     if document.tables.is_empty() {
         return Err(Problem::Unparsable(
-            "입력에서 테이블을 하나도 찾지 못했습니다".to_string(),
+            pick(
+                "입력에서 테이블을 하나도 찾지 못했습니다",
+                "No tables were found in the input",
+            )
+            .to_string(),
         ));
     }
     // 이미 있는 테이블을 참조하는 관계도 검증하도록, 그 테이블을 잠시 넣었다가 뺀다
@@ -653,12 +686,13 @@ fn rpc_error(error: RpcError) -> AppError {
             if looks_like_auth_error(&message) {
                 AppError::AgentAuth
             } else {
-                AppError::Agent(format!("{message} (코드 {code})"))
+                AppError::Agent(tr!("{message} (코드 {code})", "{message} (code {code})"))
             }
         }
-        RpcError::Timeout { method } => {
-            AppError::Agent(format!("에이전트 응답 시간이 지났습니다 ({method})"))
-        }
+        RpcError::Timeout { method } => AppError::Agent(tr!(
+            "에이전트 응답 시간이 지났습니다 ({method})",
+            "The agent did not respond in time ({method})"
+        )),
         RpcError::Closed { stderr } => {
             if looks_like_auth_error(&stderr) {
                 return AppError::AgentAuth;
@@ -669,8 +703,12 @@ fn rpc_error(error: RpcError) -> AppError {
                 .find(|l| !l.trim().is_empty())
                 .map(|l| l.chars().take(300).collect::<String>());
             AppError::AgentUnavailable(match last {
-                Some(line) => format!("에이전트가 종료됐습니다: {}", line.trim()),
-                None => "에이전트가 종료됐습니다".to_string(),
+                Some(line) => tr!(
+                    "에이전트가 종료됐습니다: {}",
+                    "The agent exited: {}",
+                    line.trim()
+                ),
+                None => pick("에이전트가 종료됐습니다", "The agent exited").to_string(),
             })
         }
     }
@@ -681,7 +719,7 @@ fn agent_label(init: &Value) -> String {
     let name = info
         .and_then(|i| i.get("title").or_else(|| i.get("name")))
         .and_then(Value::as_str)
-        .unwrap_or("ACP 에이전트");
+        .unwrap_or(pick("ACP 에이전트", "ACP agent"));
     match info.and_then(|i| i.get("version")).and_then(Value::as_str) {
         Some(version) => format!("{name} {version}"),
         None => name.to_string(),

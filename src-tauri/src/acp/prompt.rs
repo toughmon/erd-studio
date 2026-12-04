@@ -3,6 +3,7 @@
 //! 지시문은 모델 정확도를 위해 영어로 쓴다. 출력 계약은 `schema/erd-schema.v1.json`이며,
 //! 이 파일은 `model.rs`에서 생성되므로 모델이 바뀌면 지시문도 자동으로 따라간다.
 
+use crate::i18n::pick;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::{ImportRequest, SourceKind};
@@ -164,8 +165,15 @@ fn json_value_at(text: &str, from: usize) -> Option<(usize, usize)> {
 }
 
 pub fn parse_document(text: &str) -> Result<ErdDocument, String> {
-    let json = extract_json(text).ok_or_else(|| "응답에서 JSON을 찾지 못했습니다".to_string())?;
-    serde_json::from_str::<ErdDocument>(json).map_err(|e| format!("ERD 문서 형식이 아닙니다: {e}"))
+    let json = extract_json(text).ok_or_else(|| {
+        pick(
+            "응답에서 JSON을 찾지 못했습니다",
+            "No JSON was found in the reply",
+        )
+        .to_string()
+    })?;
+    serde_json::from_str::<ErdDocument>(json)
+        .map_err(|e| tr!("ERD 문서 형식이 아닙니다: {e}", "Not an ERD document: {e}"))
 }
 
 #[cfg(test)]

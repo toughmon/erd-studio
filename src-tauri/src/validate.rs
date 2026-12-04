@@ -3,6 +3,7 @@
 //! 파일 열기, JSON 가져오기, ACP 에이전트가 만든 결과는 모두 신뢰하지 않는 입력이다.
 //! 화면에 넣기 전에 반드시 여기를 통과시킨다. 문제는 JSON 경로와 함께 모두 모아 돌려준다.
 
+use crate::i18n::pick;
 use std::collections::HashSet;
 
 use serde::Serialize;
@@ -42,8 +43,9 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
     if doc.version != SUPPORTED_VERSION {
         issues.push(issue(
             "$.version",
-            format!(
+            tr!(
                 "지원하지 않는 버전입니다: {} (지원: {SUPPORTED_VERSION})",
+                "Unsupported version: {} (supported: {SUPPORTED_VERSION})",
                 doc.version
             ),
         ));
@@ -51,8 +53,9 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
     if doc.tables.len() > MAX_TABLES {
         issues.push(issue(
             "$.tables",
-            format!(
+            tr!(
                 "테이블이 너무 많습니다: {}개 (최대 {MAX_TABLES}개)",
+                "Too many tables: {} (limit {MAX_TABLES})",
                 doc.tables.len()
             ),
         ));
@@ -62,8 +65,9 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
     if doc.relationships.len() > MAX_RELATIONSHIPS {
         issues.push(issue(
             "$.relationships",
-            format!(
+            tr!(
                 "관계가 너무 많습니다: {}개 (최대 {MAX_RELATIONSHIPS}개)",
+                "Too many relationships: {} (limit {MAX_RELATIONSHIPS})",
                 doc.relationships.len()
             ),
         ));
@@ -76,12 +80,16 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
         if table.name.trim().is_empty() {
             issues.push(issue(
                 format!("{tpath}.name"),
-                "테이블 이름이 비어 있습니다",
+                pick("테이블 이름이 비어 있습니다", "The table name is empty"),
             ));
         } else if !table_names.insert(table.name.to_lowercase()) {
             issues.push(issue(
                 format!("{tpath}.name"),
-                format!("테이블 이름이 중복됩니다: {}", table.name),
+                tr!(
+                    "테이블 이름이 중복됩니다: {}",
+                    "Duplicate table name: {}",
+                    table.name
+                ),
             ));
         }
         validate_table(table, &tpath, &mut issues);
@@ -96,24 +104,34 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
             let Some(table) = find_table(doc, &end.table) else {
                 issues.push(issue(
                     format!("{epath}.table"),
-                    format!("없는 테이블입니다: {}", end.table),
+                    tr!("없는 테이블입니다: {}", "No such table: {}", end.table),
                 ));
                 continue;
             };
             if end.columns.is_empty() {
-                issues.push(issue(format!("{epath}.columns"), "컬럼이 비어 있습니다"));
+                issues.push(issue(
+                    format!("{epath}.columns"),
+                    pick("컬럼이 비어 있습니다", "No columns given"),
+                ));
             }
             if let Some(dup) = first_duplicate(&end.columns) {
                 issues.push(issue(
                     format!("{epath}.columns"),
-                    format!("같은 컬럼이 두 번 들어 있습니다: {dup}"),
+                    tr!(
+                        "같은 컬럼이 두 번 들어 있습니다: {dup}",
+                        "The same column appears twice: {dup}"
+                    ),
                 ));
             }
             for (ci, col) in end.columns.iter().enumerate() {
                 if !has_column(table, col) {
                     issues.push(issue(
                         format!("{epath}.columns[{ci}]"),
-                        format!("{} 테이블에 없는 컬럼입니다: {col}", table.name),
+                        tr!(
+                            "{} 테이블에 없는 컬럼입니다: {col}",
+                            "Table {} has no column {col}",
+                            table.name
+                        ),
                     ));
                 }
             }
@@ -121,8 +139,9 @@ pub fn validate(doc: &ErdDocument) -> Vec<ValidationIssue> {
         if rel.from.columns.len() != rel.to.columns.len() {
             issues.push(issue(
                 format!("{rpath}.to.columns"),
-                format!(
+                tr!(
                     "from과 to의 컬럼 수가 다릅니다 ({}개, {}개)",
+                    "from and to have different column counts ({} and {})",
                     rel.from.columns.len(),
                     rel.to.columns.len()
                 ),
@@ -146,8 +165,9 @@ fn validate_notes(doc: &ErdDocument, issues: &mut Vec<ValidationIssue>) {
     if doc.notes.len() > MAX_NOTES {
         issues.push(issue(
             "$.notes",
-            format!(
+            tr!(
                 "메모가 너무 많습니다: {}개 (최대 {MAX_NOTES}개)",
+                "Too many notes: {} (limit {MAX_NOTES})",
                 doc.notes.len()
             ),
         ));
@@ -157,11 +177,14 @@ fn validate_notes(doc: &ErdDocument, issues: &mut Vec<ValidationIssue>) {
     for (i, note) in doc.notes.iter().enumerate() {
         let npath = format!("$.notes[{i}]");
         if note.id.trim().is_empty() {
-            issues.push(issue(format!("{npath}.id"), "id가 비어 있습니다"));
+            issues.push(issue(
+                format!("{npath}.id"),
+                pick("id가 비어 있습니다", "The id is empty"),
+            ));
         } else if !ids.insert(note.id.as_str()) {
             issues.push(issue(
                 format!("{npath}.id"),
-                format!("메모 id가 중복됩니다: {}", note.id),
+                tr!("메모 id가 중복됩니다: {}", "Duplicate note id: {}", note.id),
             ));
         }
         check_len(
@@ -185,7 +208,10 @@ fn validate_notes(doc: &ErdDocument, issues: &mut Vec<ValidationIssue>) {
         if numbers.iter().flatten().any(|v| !v.is_finite()) {
             issues.push(issue(
                 format!("{npath}.position"),
-                "좌표나 크기가 숫자가 아닙니다",
+                pick(
+                    "좌표나 크기가 숫자가 아닙니다",
+                    "A position or size is not a number",
+                ),
             ));
         }
     }
@@ -195,7 +221,13 @@ fn check_len(value: Option<&str>, max: usize, path: String, issues: &mut Vec<Val
     if let Some(value) = value {
         let len = value.chars().count();
         if len > max {
-            issues.push(issue(path, format!("너무 깁니다: {len}자 (최대 {max}자)")));
+            issues.push(issue(
+                path,
+                tr!(
+                    "너무 깁니다: {len}자 (최대 {max}자)",
+                    "Too long: {len} characters (limit {max})"
+                ),
+            ));
         }
     }
 }
@@ -222,8 +254,9 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
     if table.columns.len() > MAX_COLUMNS_PER_TABLE {
         issues.push(issue(
             format!("{tpath}.columns"),
-            format!(
+            tr!(
                 "컬럼이 너무 많습니다: {}개 (최대 {MAX_COLUMNS_PER_TABLE}개)",
+                "Too many columns: {} (limit {MAX_COLUMNS_PER_TABLE})",
                 table.columns.len()
             ),
         ));
@@ -233,15 +266,25 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
     for (ci, col) in table.columns.iter().enumerate() {
         let cpath = format!("{tpath}.columns[{ci}]");
         if col.name.trim().is_empty() {
-            issues.push(issue(format!("{cpath}.name"), "컬럼 이름이 비어 있습니다"));
+            issues.push(issue(
+                format!("{cpath}.name"),
+                pick("컬럼 이름이 비어 있습니다", "The column name is empty"),
+            ));
         } else if !column_names.insert(col.name.to_lowercase()) {
             issues.push(issue(
                 format!("{cpath}.name"),
-                format!("컬럼 이름이 중복됩니다: {}", col.name),
+                tr!(
+                    "컬럼 이름이 중복됩니다: {}",
+                    "Duplicate column name: {}",
+                    col.name
+                ),
             ));
         }
         if col.data_type.trim().is_empty() {
-            issues.push(issue(format!("{cpath}.type"), "값이 비어 있습니다"));
+            issues.push(issue(
+                format!("{cpath}.type"),
+                pick("값이 비어 있습니다", "The value is empty"),
+            ));
         }
         check_len(
             Some(&col.name),
@@ -264,12 +307,16 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
         if index.name.trim().is_empty() {
             issues.push(issue(
                 format!("{ipath}.name"),
-                "인덱스 이름이 비어 있습니다",
+                pick("인덱스 이름이 비어 있습니다", "The index name is empty"),
             ));
         } else if !index_names.insert(index.name.to_lowercase()) {
             issues.push(issue(
                 format!("{ipath}.name"),
-                format!("인덱스 이름이 중복됩니다: {}", index.name),
+                tr!(
+                    "인덱스 이름이 중복됩니다: {}",
+                    "Duplicate index name: {}",
+                    index.name
+                ),
             ));
         }
         check_len(
@@ -279,19 +326,25 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
             issues,
         );
         if index.columns.is_empty() {
-            issues.push(issue(format!("{ipath}.columns"), "컬럼이 비어 있습니다"));
+            issues.push(issue(
+                format!("{ipath}.columns"),
+                pick("컬럼이 비어 있습니다", "No columns given"),
+            ));
         }
         if let Some(dup) = first_duplicate(&index.columns) {
             issues.push(issue(
                 format!("{ipath}.columns"),
-                format!("같은 컬럼이 두 번 들어 있습니다: {dup}"),
+                tr!(
+                    "같은 컬럼이 두 번 들어 있습니다: {dup}",
+                    "The same column appears twice: {dup}"
+                ),
             ));
         }
         for (ci, col) in index.columns.iter().enumerate() {
             if !has_column(table, col) {
                 issues.push(issue(
                     format!("{tpath}.indexes[{ii}].columns[{ci}]"),
-                    format!("없는 컬럼입니다: {col}"),
+                    tr!("없는 컬럼입니다: {col}", "No such column: {col}"),
                 ));
             }
         }

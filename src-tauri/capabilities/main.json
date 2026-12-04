@@ -17,6 +17,7 @@
     "allow-agent-chat",
     "allow-agent-chat-cancel",
     "allow-agent-chat-reset",
+    "allow-set-locale",
     "allow-set-unsaved",
     "allow-set-window-theme",
     "allow-set-window-fullscreen",

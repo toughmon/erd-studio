@@ -39,6 +39,7 @@ import {
   removalsFor,
 } from "../model/merge";
 import { useDiagramStore } from "../model/store";
+import { type Messages, tr, useT } from "../i18n";
 import {
   applyProgress,
   displayPercent,
@@ -51,10 +52,11 @@ const FALLBACK_MAX_BYTES = 256 * 1024;
 
 const KIND_LABEL: Record<SourceKind, string> = { sql: "SQL", json: "JSON" };
 
-const PLACEHOLDER: Record<SourceKind, string> = {
-  sql: "CREATE TABLE member (\n  member_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '회원ID',\n  email VARCHAR(255) NOT NULL,\n  PRIMARY KEY (member_id)\n);",
-  json: '{\n  "tables": [\n    { "name": "member", "columns": [{ "name": "member_id", "type": "bigint", "primaryKey": true }] }\n  ]\n}',
-};
+function placeholder(kind: SourceKind, t: Messages): string {
+  return kind === "sql"
+    ? `CREATE TABLE member (\n  member_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '${t.importDialog.placeholderComment}',\n  email VARCHAR(255) NOT NULL,\n  PRIMARY KEY (member_id)\n);`
+    : '{\n  "tables": [\n    { "name": "member", "columns": [{ "name": "member_id", "type": "bigint", "primaryKey": true }] }\n  ]\n}';
+}
 
 type Source = { text: string; fileName: string | null; encoding: string | null };
 type Phase =
@@ -70,6 +72,8 @@ type Phase =
 
 /** SQL·JSON 원문을 받아 Claude Code(ACP)로 ERD를 만드는 창 */
 export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
+  const t = useT();
+  const ti = t.importDialog;
   const closeImport = useDiagramStore((s) => s.closeImport);
   const loadDocument = useDiagramStore((s) => s.loadDocument);
   const showNotice = useDiagramStore((s) => s.showNotice);
@@ -141,8 +145,8 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
     closeImport();
     showNotice({
       tone: "info",
-      title: `원문에 맞췄습니다: ${describeRemovals(removed)}를 지웠습니다`,
-      lines: [...removalLines(removed), "에이전트는 부르지 않았습니다. 되돌리려면 ⌘Z / Ctrl+Z"],
+      title: ti.localTitle(describeRemovals(removed)),
+      lines: [...removalLines(removed), ti.localNoAgent],
     });
   };
 
@@ -168,7 +172,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
       if (picked.hadErrors) {
         showNotice({
           tone: "info",
-          title: "일부 글자를 읽지 못해 대체 문자(�)로 바꿨습니다",
+          title: ti.replacedChars,
           lines: [`${picked.fileName} · ${picked.encoding}`],
         });
       }
@@ -181,9 +185,9 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
     if (!canSubmit) return;
     if (hasTables && !merging && dirty) {
       askConfirm({
-        title: "저장하지 않은 변경 사항이 있습니다",
-        message: "가져온 결과로 바꾸면 지금 문서의 변경 내용은 사라집니다. 계속할까요?",
-        confirmLabel: "바꾸고 계속",
+        title: t.common.unsavedTitle,
+        message: ti.replaceMessage,
+        confirmLabel: ti.replaceConfirm,
         onConfirm: () => void run(),
       });
       return;
@@ -237,22 +241,22 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
         const { addedTables, addedColumns, extendedTables, addedRelationships } = merged.summary;
         summary =
           addedTables.length + addedColumns + addedRelationships === 0
-            ? "새로 추가할 내용이 없었습니다"
-            : `새 테이블 ${addedTables.length}개, 컬럼 ${addedColumns}개, 관계 ${addedRelationships}개를 추가했습니다`;
+            ? ti.nothingNew
+            : ti.added(addedTables.length, addedColumns, addedRelationships);
         if (!isEmptyRemovals(removed)) {
-          summary += ` · ${describeRemovals(removed)}를 지웠습니다`;
+          summary += ti.removedSuffix(describeRemovals(removed));
           notes.push(...removalLines(removed));
         }
         if (extendedTables.length > 0) {
-          notes.push(`컬럼을 더한 테이블: ${listNames(extendedTables)}`);
+          notes.push(ti.extended(listNames(extendedTables)));
         }
         const skipped = sentPlan.tables.filter((t) => t.status === "same").length;
-        if (skipped > 0) notes.push(`이미 있는 테이블 ${skipped}개는 보내지 않았습니다`);
-        notes.push("남은 테이블의 위치·선·내용은 그대로입니다. 되돌리려면 ⌘Z / Ctrl+Z");
+        if (skipped > 0) notes.push(ti.skipped(skipped));
+        notes.push(ti.keptLayout);
       } else {
         loadDocument(result, null);
-        summary = `테이블 ${result.tables.length}개, 관계 ${result.relationships.length}개를 가져왔습니다`;
-        notes.push("Claude Code가 만든 결과입니다. 내용을 확인한 뒤 사용하세요.");
+        summary = ti.imported(result.tables.length, result.relationships.length);
+        notes.push(ti.checkResult);
       }
       closeImport();
       const short =
@@ -263,17 +267,14 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
       if (missingTables.length > 0) {
         showNotice({
           tone: "error",
-          title: `${summary} — 원문의 테이블 ${missingTables.length}개가 빠졌습니다`,
-          lines: [
-            `빠진 테이블: ${listNames(missingTables)}`,
-            "다시 가져오거나, 빠진 테이블만 따로 가져와 확인하세요.",
-          ],
+          title: ti.missing(summary, missingTables.length),
+          lines: [ti.missingList(listNames(missingTables)), ti.missingHint],
         });
       } else if (short) {
         showNotice({
           tone: "error",
-          title: `${summary} — 원문에서 테이블로 보이는 것은 ${expectedTables}개입니다`,
-          lines: ["빠진 테이블이 없는지 확인하세요."],
+          title: ti.short(summary, expectedTables ?? 0),
+          lines: [ti.shortHint],
         });
       } else {
         showNotice({ tone: "info", title: summary, lines: notes });
@@ -296,9 +297,9 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
         <header className="flex items-center gap-3 border-b border-line px-4 py-3">
           <Sparkles size={16} className="text-accent" aria-hidden />
           <h2 id="import-title" className="text-[14px] font-semibold">
-            {KIND_LABEL[kind]} 가져오기
+            {ti.title(KIND_LABEL[kind])}
           </h2>
-          <span className="text-[12px] text-ink-3">Claude Code로 ERD 만들기</span>
+          <span className="text-[12px] text-ink-3">{ti.subtitle}</span>
           <div className="ml-auto flex items-center rounded-md border border-line bg-field p-0.5">
             {(["sql", "json"] as const).map((k) => (
               <button
@@ -320,7 +321,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
             type="button"
             onClick={close}
             className="rounded p-1 text-ink-3 hover:bg-hover hover:text-ink"
-            aria-label="닫기"
+            aria-label={t.common.close}
           >
             <X size={16} />
           </button>
@@ -330,9 +331,8 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
           <div className="flex gap-2 rounded-lg border border-pk/40 bg-pk/10 px-3 py-2 text-[12px]">
             <ShieldAlert size={15} className="mt-px shrink-0 text-pk" aria-hidden />
             <p>
-              <span className="font-semibold">외부 전송 안내</span> — 아래 내용은 Claude Code를 거쳐
-              Anthropic 서버로 전송됩니다. 사내 보안 정책상 외부로 보내도 되는 스키마만 가져오세요.
-              앱의 다른 기능은 계속 오프라인으로 동작합니다.
+              <span className="font-semibold">{ti.externalTitle}</span>
+              {ti.externalBody}
             </p>
           </div>
 
@@ -367,9 +367,9 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
           {hasTables && !running ? (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="text-[12px] text-ink-2">
-                기준{" "}
-                <span className="font-medium text-ink">{baseName ?? "저장 안 된 다이어그램"}</span>
-                <span className="text-ink-3"> · 테이블 {document.tables.length}개</span>
+                {ti.base}{" "}
+                <span className="font-medium text-ink">{baseName ?? ti.unsavedDiagram}</span>
+                <span className="text-ink-3">{ti.baseTables(document.tables.length)}</span>
               </span>
               <ModePicker mode={mode} onChange={setMode} />
               {merging ? (
@@ -380,7 +380,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
                     onChange={(e) => setPrune(e.target.checked)}
                     className="accent-[var(--accent)]"
                   />
-                  원문에 없는 테이블·컬럼·관계는 지우기
+                  {ti.prune}
                 </label>
               ) : null}
             </div>
@@ -402,7 +402,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
                   className="flex h-7 items-center gap-1.5 rounded-md border border-line px-2 hover:bg-hover"
                 >
                   <FileUp size={14} />
-                  파일 선택…
+                  {ti.pickFile}
                 </button>
                 {source.fileName ? (
                   <span className="truncate text-ink-2">
@@ -410,7 +410,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
                     {source.encoding ? ` · ${source.encoding}` : ""}
                   </span>
                 ) : (
-                  <span className="text-ink-3">또는 아래에 붙여 넣으세요</span>
+                  <span className="text-ink-3">{ti.orPaste}</span>
                 )}
                 <span
                   className={`ml-auto shrink-0 font-mono text-[11px] ${tooLarge ? "text-danger" : "text-ink-3"}`}
@@ -424,17 +424,13 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
                 onChange={(e) =>
                   setSource({ text: e.target.value, fileName: null, encoding: null })
                 }
-                placeholder={PLACEHOLDER[kind]}
+                placeholder={placeholder(kind, t)}
                 spellCheck={false}
-                aria-label={`${KIND_LABEL[kind]} 원문`}
+                aria-label={ti.sourceLabel(KIND_LABEL[kind])}
                 className="h-[300px] w-full resize-none rounded-lg border border-line bg-field p-3 font-mono text-[12px] leading-5 text-ink outline-none placeholder:text-ink-3 focus:border-accent"
               />
               {plan ? <PlanLine plan={plan} removals={removals} /> : null}
-              {tooLarge ? (
-                <p className="text-[12px] text-danger">
-                  한 번에 보낼 수 있는 크기를 넘었습니다. 스크립트를 나눠서 가져오세요.
-                </p>
-              ) : null}
+              {tooLarge ? <p className="text-[12px] text-danger">{ti.tooLarge}</p> : null}
             </div>
           )}
 
@@ -446,43 +442,43 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
         <footer className="flex items-center gap-2 border-t border-line px-4 py-3">
           <p className="text-[12px] text-ink-3">
             {pruning
-              ? "원문에 맞춰 새 것은 더하고 없는 것은 지웁니다. 남는 테이블의 배치와 선은 그대로입니다."
+              ? ti.footerPrune
               : merging
-                ? "새 테이블·컬럼·관계만 지금 다이어그램에 더합니다. 기존 배치와 선은 그대로입니다."
+                ? ti.footerMerge
                 : hasTables
-                  ? "지금 열린 다이어그램은 가져온 결과로 바뀝니다."
-                  : "가져온 결과는 새 다이어그램으로 열립니다."}
+                  ? ti.footerReplace
+                  : ti.footerNew}
           </p>
-          <div className="ml-auto flex gap-2">
+          <div className="ml-auto flex shrink-0 gap-2">
             <button
               type="button"
               onClick={running ? () => void cancelImport() : close}
               className="h-8 rounded-md border border-line px-3 text-[13px] hover:bg-hover"
             >
-              {running ? "변환 취소" : "닫기"}
+              {running ? ti.cancelConvert : t.common.close}
             </button>
             {localOnly ? (
               <button
                 type="button"
                 onClick={applyLocal}
-                title="더할 것이 없어 에이전트를 부르지 않고 바로 지웁니다"
+                title={ti.localOnlyTitle}
                 className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover"
               >
-                원문에 맞추기
+                {ti.localOnly}
               </button>
             ) : (
               <button
                 type="button"
                 onClick={submit}
                 disabled={!canSubmit}
-                className="flex h-8 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-[13px] font-medium whitespace-nowrap text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {running ? (
                   <LoaderCircle size={14} className="animate-spin" />
                 ) : (
                   <Sparkles size={14} />
                 )}
-                {running ? "변환 중…" : "Claude Code로 변환"}
+                {running ? ti.converting : ti.convert}
               </button>
             )}
           </div>
@@ -493,16 +489,18 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
 }
 
 function listNames(names: string[]): string {
-  return `${names.slice(0, 20).join(", ")}${names.length > 20 ? " 외" : ""}`;
+  return `${names.slice(0, 20).join(", ")}${names.length > 20 ? tr().common.andMore : ""}`;
 }
 
 /** 열린 다이어그램이 없을 때: 기존 ERD 파일을 열어 그 위에 합칠 수 있게 한다 */
 function BasePicker({ onOpen }: { onOpen: () => void }) {
+  const ti = useT().importDialog;
   return (
     <div className="flex items-center gap-2 rounded-lg border border-line bg-field px-3 py-2 text-[12px]">
       <span className="text-ink-2">
-        열린 다이어그램이 없어 <span className="font-medium text-ink">전체를 새로 만듭니다.</span>{" "}
-        기존 ERD에 바뀐 부분만 반영하려면 먼저 여세요.
+        {ti.noBaseBefore}
+        <span className="font-medium text-ink">{ti.noBaseStrong}</span>
+        {ti.noBaseAfter}
       </span>
       <button
         type="button"
@@ -510,7 +508,7 @@ function BasePicker({ onOpen }: { onOpen: () => void }) {
         className="ml-auto flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2 whitespace-nowrap text-ink hover:bg-hover"
       >
         <FolderOpen size={14} aria-hidden />
-        기존 ERD 열기…
+        {ti.openExisting}
       </button>
     </div>
   );
@@ -524,17 +522,14 @@ function ModePicker({
   mode: "merge" | "replace";
   onChange: (mode: "merge" | "replace") => void;
 }) {
+  const ti = useT().importDialog;
   const options: ["merge" | "replace", string, string][] = [
-    [
-      "merge",
-      "기존에 합치기",
-      "이미 있는 테이블은 보내지 않고 바뀐 부분만 반영합니다. 기존 배치와 선은 그대로",
-    ],
-    ["replace", "통째로 바꾸기", "원문 전체를 보내고 결과로 다이어그램을 바꿉니다"],
+    ["merge", ti.merge, ti.mergeTitle],
+    ["replace", ti.replace, ti.replaceTitle],
   ];
   return (
     <div className="flex items-center gap-2 text-[12px]">
-      <span className="text-ink-3">가져오는 방식</span>
+      <span className="text-ink-3">{ti.mode}</span>
       <div className="flex items-center rounded-md border border-line bg-field p-0.5" role="group">
         {options.map(([value, label, title]) => (
           <button
@@ -559,26 +554,21 @@ function ModePicker({
 
 /** 보내기 전에: 원문 중 무엇을 보내고 무엇을 건너뛰는지 */
 function describeRemovals(r: Removals): string {
-  return [
-    r.tables.length > 0 ? `테이블 ${r.tables.length}개` : null,
-    r.columns.length > 0 ? `컬럼 ${r.columns.length}개` : null,
-    r.relationships.length > 0 ? `관계 ${r.relationships.length}개` : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  return tr().importDialog.removalCounts(r.tables.length, r.columns.length, r.relationships.length);
 }
 
 function removalLines(r: Removals): string[] {
   return [
-    r.tables.length > 0 ? `지운 테이블: ${listNames(r.tables)}` : null,
+    r.tables.length > 0 ? tr().importDialog.removedTables(listNames(r.tables)) : null,
     r.columns.length > 0
-      ? `지운 컬럼: ${listNames(r.columns.map((c) => `${c.table}.${c.column}`))}`
+      ? tr().importDialog.removedColumns(listNames(r.columns.map((c) => `${c.table}.${c.column}`)))
       : null,
   ].filter((l): l is string => l !== null);
 }
 
 /** 보내기 전에: 원문 중 무엇을 보내고 무엇을 건너뛰는지, 무엇을 지우는지 */
 function PlanLine({ plan, removals }: { plan: ImportPlan; removals: Removals | null }) {
+  const ti = useT().importDialog;
   const removeLine =
     removals && !isEmptyRemovals(removals) ? (
       <p
@@ -587,14 +577,15 @@ function PlanLine({ plan, removals }: { plan: ImportPlan; removals: Removals | n
           ...removalLines(removals),
           ...(removals.relationships.length > 0
             ? [
-                `지울 관계: ${listNames(
-                  removals.relationships.map((r) => `${r.from.table} → ${r.to.table}`),
-                )}`,
+                ti.toRemoveRelationships(
+                  listNames(removals.relationships.map((r) => `${r.from.table} → ${r.to.table}`)),
+                ),
               ]
             : []),
         ].join("\n")}
       >
-        원문에 없어 지울 것: <span className="font-medium">{describeRemovals(removals)}</span>
+        {ti.toRemove}
+        <span className="font-medium">{describeRemovals(removals)}</span>
         {removals.tables.length > 0 ? ` (${listNames(removals.tables)})` : ""}
       </p>
     ) : null;
@@ -603,36 +594,33 @@ function PlanLine({ plan, removals }: { plan: ImportPlan; removals: Removals | n
       <SendLine plan={plan} />
       {removeLine}
       {!plan.understood && removals ? (
-        <p className="text-[12px] text-ink-3">원문을 읽지 못해 지울 것은 정하지 않습니다.</p>
+        <p className="text-[12px] text-ink-3">{ti.unreadable}</p>
       ) : null}
     </div>
   );
 }
 
 function SendLine({ plan }: { plan: ImportPlan }) {
+  const ti = useT().importDialog;
   if (!plan.understood) {
-    return (
-      <p className="text-[12px] text-ink-3">
-        원문에서 테이블을 찾지 못해 전체를 보냅니다. 결과에서 새 부분만 더합니다.
-      </p>
-    );
+    return <p className="text-[12px] text-ink-3">{ti.notUnderstood}</p>;
   }
   const fresh = plan.tables.filter((t) => t.status === "new");
   const changed = plan.tables.filter((t) => t.status === "changed");
   const same = plan.tables.filter((t) => t.status === "same");
   if (fresh.length + changed.length === 0) {
-    return (
-      <p className="text-[12px] text-ink-2">
-        원문의 테이블 {same.length}개가 모두 다이어그램에 있습니다. 새로 더할 내용은 없습니다.
-      </p>
-    );
+    return <p className="text-[12px] text-ink-2">{ti.allPresent(same.length)}</p>;
   }
   const detail = [
-    fresh.length > 0 ? `새 테이블: ${listNames(fresh.map((t) => t.name))}` : null,
+    fresh.length > 0 ? ti.newTables(listNames(fresh.map((t) => t.name))) : null,
     changed.length > 0
-      ? `바뀐 테이블: ${changed
-          .map((t) => (t.newColumns.length > 0 ? `${t.name}(+${t.newColumns.join(", ")})` : t.name))
-          .join(", ")}`
+      ? ti.changedTables(
+          changed
+            .map((t) =>
+              t.newColumns.length > 0 ? `${t.name}(+${t.newColumns.join(", ")})` : t.name,
+            )
+            .join(", "),
+        )
       : null,
   ]
     .filter(Boolean)
@@ -640,38 +628,34 @@ function SendLine({ plan }: { plan: ImportPlan }) {
   return (
     <p className="text-[12px] text-ink-2" title={detail}>
       <span className="font-medium text-ink">
-        {fresh.length > 0 ? `새 테이블 ${fresh.length}개` : ""}
+        {fresh.length > 0 ? ti.newCount(fresh.length) : ""}
         {fresh.length > 0 && changed.length > 0 ? " · " : ""}
-        {changed.length > 0 ? `바뀐 테이블 ${changed.length}개` : ""}
+        {changed.length > 0 ? ti.changedCount(changed.length) : ""}
       </span>
-      만 보냅니다
-      {same.length > 0 ? ` (이미 있는 ${same.length}개는 건너뜀 — 토큰 절약)` : ""}
+      {ti.sendOnly}
+      {same.length > 0 ? ti.skipSame(same.length) : ""}
     </p>
   );
 }
 
 function AgentStatusLine({ status }: { status: AcpStatus | null | "loading" }) {
+  const ti = useT().importDialog;
   if (status === "loading") {
-    return <p className="text-[12px] text-ink-3">Claude Code 연동 확인 중…</p>;
+    return <p className="text-[12px] text-ink-3">{ti.checking}</p>;
   }
   if (status === null) {
-    return (
-      <p className="text-[12px] text-danger">
-        데스크톱 앱에서만 쓸 수 있습니다 (브라우저 미리보기에서는 동작하지 않습니다).
-      </p>
-    );
+    return <p className="text-[12px] text-danger">{ti.desktopOnly}</p>;
   }
   if (!status.available) {
     return <p className="text-[12px] text-danger">{status.message}</p>;
   }
   return (
     <p className="truncate text-[12px] text-ink-3">
-      실행 방법: <span className="font-mono text-ink-2">{status.launcher}</span>
+      {ti.launcher}
+      <span className="font-mono text-ink-2">{status.launcher}</span>
     </p>
   );
 }
-
-const STEPS = ["에이전트 실행", "Claude Code 연결", "변환 요청", "결과 받기", "검증"] as const;
 
 function stepOf(stage: ImportProgress["stage"]): number {
   switch (stage) {
@@ -699,22 +683,23 @@ const CROW_HEADROOM = 1;
 const BUBBLE_SPACE = 24;
 
 /** 까마귀가 말풍선으로 알려 주는 지금 하는 일 */
-function crowSays(stage: ImportProgress["stage"], kind: SourceKind): string {
+function crowSays(stage: ImportProgress["stage"], kind: SourceKind, t: Messages): string {
+  const ti = t.importDialog;
   switch (stage) {
     case "pending":
     case "starting":
-      return "에이전트를 깨우는 중";
+      return ti.crowWaking;
     case "connected":
-      return "Claude Code와 연결됨";
+      return ti.crowConnected;
     case "requesting":
     case "thinking":
-      return `${KIND_LABEL[kind]}을 읽는 중`;
+      return ti.crowReading(KIND_LABEL[kind]);
     case "receiving":
-      return "ERD를 그리는 중";
+      return ti.crowDrawing;
     case "validating":
-      return "꼼꼼히 확인하는 중";
+      return ti.crowChecking;
     case "retrying":
-      return "틀린 곳을 다시 고치는 중";
+      return ti.crowFixing;
   }
 }
 
@@ -729,6 +714,8 @@ export function ProgressView({
   tracker: ImportProgress;
   startedAt: number;
 }) {
+  const t = useT();
+  const ti = t.importDialog;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 500);
@@ -748,9 +735,9 @@ export function ProgressView({
           <span className="font-mono text-[32px] leading-none font-semibold text-ink tabular-nums">
             {percent}%
           </span>
-          <span className="pb-0.5 text-[13px] text-ink-2">{countsOf(tracker, last)}</span>
+          <span className="pb-0.5 text-[13px] text-ink-2">{countsOf(tracker, last, t)}</span>
           <span className="ml-auto pb-0.5 font-mono text-[12px] text-ink-3 tabular-nums">
-            {formatElapsed(seconds)}
+            {t.common.elapsed(Math.floor(seconds / 60), seconds % 60)}
           </span>
         </div>
         <div>
@@ -768,21 +755,17 @@ export function ProgressView({
                 className={`absolute ${bubbleAlign} rounded-md border border-line-strong bg-surface px-2 py-0.5 text-[12px] font-medium whitespace-nowrap text-ink shadow-sm`}
                 aria-live="polite"
               >
-                {crowSays(tracker.stage, kind)}
+                {crowSays(tracker.stage, kind, t)}
                 <span className="inline-block w-4 text-left" aria-hidden>
                   {dots}
                 </span>
               </div>
-              <PixelCrow
-                scale={CROW_SCALE}
-                shadow={false}
-                label={`${KIND_LABEL[kind]} 가져오는 중`}
-              />
+              <PixelCrow scale={CROW_SCALE} shadow={false} label={ti.crowLabel(KIND_LABEL[kind])} />
             </div>
           </div>
           <div
             role="progressbar"
-            aria-label="가져오기 진행률"
+            aria-label={ti.progress}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={percent}
@@ -797,7 +780,7 @@ export function ProgressView({
       </div>
 
       <ol className="flex flex-col gap-1.5">
-        {STEPS.map((label, i) => {
+        {ti.steps.map((label, i) => {
           const done = i < current;
           const active = i === current;
           return (
@@ -805,38 +788,31 @@ export function ProgressView({
               <StepIcon done={done} active={active} />
               <span className={done || active ? "text-ink" : "text-ink-3"}>{label}</span>
               {active ? (
-                <span className="truncate text-[12px] text-ink-3">{detailOf(last)}</span>
+                <span className="truncate text-[12px] text-ink-3">{detailOf(last, t)}</span>
               ) : null}
             </li>
           );
         })}
       </ol>
-      <p className="text-[12px] text-ink-3">
-        테이블이 많으면 몇 분 걸릴 수 있습니다. 처음 실행할 때는 어댑터를 내려받느라 더 걸립니다.
-      </p>
+      <p className="text-[12px] text-ink-3">{ti.slowNote}</p>
     </div>
   );
 }
 
 /** 진행률 옆에 보일 숫자: 받은 테이블 수 / 원문 테이블 수 */
-function countsOf(tracker: ImportProgress, last: AcpProgress | null): string {
+function countsOf(tracker: ImportProgress, last: AcpProgress | null, t: Messages): string {
+  const ti = t.importDialog;
   const expected = tracker.expectedTables;
   if (tracker.stage === "receiving" || tracker.stage === "validating") {
     const shown = expected ? Math.min(tracker.tables, expected) : tracker.tables;
-    const tables = expected ? `테이블 ${shown} / ${expected}` : `테이블 ${tracker.tables}개`;
-    const chars = last?.stage === "receiving" ? ` · ${last.chars.toLocaleString()}자` : "";
-    return tracker.retried ? `재요청 결과 · ${tables}${chars}` : `${tables}${chars}`;
+    const tables = expected ? ti.tablesOf(shown, expected) : ti.tablesCount(tracker.tables);
+    const chars = last?.stage === "receiving" ? ti.chars(last.chars.toLocaleString()) : "";
+    return tracker.retried ? ti.retried(`${tables}${chars}`) : `${tables}${chars}`;
   }
   if (tracker.stage === "retrying" && last?.stage === "retrying") {
-    return `문제 ${last.problems}건 수정 요청`;
+    return ti.fixRequest(last.problems);
   }
   return "";
-}
-
-function formatElapsed(seconds: number): string {
-  const m = Math.floor(seconds / 60);
-  const s = seconds % 60;
-  return m > 0 ? `${m}분 ${s}초` : `${s}초`;
 }
 
 function StepIcon({ done, active }: { done: boolean; active: boolean }): ReactNode {
@@ -853,24 +829,26 @@ function StepIcon({ done, active }: { done: boolean; active: boolean }): ReactNo
   return <span className="size-5 rounded-full border border-line-strong" />;
 }
 
-function detailOf(progress: AcpProgress | null): string {
+function detailOf(progress: AcpProgress | null, t: Messages): string {
+  const ti = t.importDialog;
   switch (progress?.stage) {
     case "starting":
       return progress.launcher;
     case "connected":
       return progress.agent;
     case "thinking":
-      return "Claude가 스키마를 분석하고 있습니다";
+      return ti.thinking;
     case "receiving":
-      return "Claude가 ERD 문서를 작성하고 있습니다";
+      return ti.receiving;
     case "retrying":
-      return `문제 ${progress.problems}건을 고쳐 달라고 다시 요청하는 중`;
+      return ti.retrying(progress.problems);
     default:
       return "";
   }
 }
 
 function ErrorBox({ error, canSwitchAccount }: { error: AppError; canSwitchAccount: boolean }) {
+  const ti = useT().importDialog;
   return (
     <div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2 text-[12px]">
       <p className="flex items-center gap-1.5 font-medium text-danger">
@@ -888,8 +866,9 @@ function ErrorBox({ error, canSwitchAccount }: { error: AppError; canSwitchAccou
       ) : null}
       {canSwitchAccount && (error.code === "agent" || error.code === "agent_auth") ? (
         <p className="mt-1.5 text-ink-2">
-          사용량 한도에 걸렸다면 위의 <span className="font-medium text-ink">계정</span>을 다른
-          계정으로 바꿔 다시 변환해 보세요.
+          {ti.switchBefore}
+          <span className="font-medium text-ink">{ti.switchAccount}</span>
+          {ti.switchAfter}
         </p>
       ) : null}
     </div>

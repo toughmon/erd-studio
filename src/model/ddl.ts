@@ -8,6 +8,7 @@ import type { Column } from "../bindings/Column";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { Relationship } from "../bindings/Relationship";
 import type { Table } from "../bindings/Table";
+import { tr } from "../i18n";
 import { findTable } from "./barker";
 
 /** MySQL 식별자 길이 상한 */
@@ -104,7 +105,7 @@ function foreignKey(rel: Relationship, name: string): string {
 /** 문서 전체를 MySQL DDL 스크립트로 만든다 */
 export function toMySqlDdl(doc: ErdDocument): string {
   const out: string[] = [];
-  out.push(`-- ${doc.name?.trim() || "ERD"} (ERD Studio에서 생성)`);
+  out.push(tr().ddl.header(doc.name?.trim() || "ERD"));
   out.push("SET NAMES utf8mb4;");
   out.push("");
 
@@ -122,7 +123,7 @@ export function toMySqlDdl(doc: ErdDocument): string {
       r.from.columns.length === r.to.columns.length,
   );
   if (relationships.length > 0) {
-    out.push("-- 외래 키");
+    out.push(tr().ddl.foreignKeys);
     const taken = new Set<string>(
       doc.tables.flatMap((t) => (t.indexes ?? []).map((i) => i.name.toLowerCase())),
     );

@@ -8,6 +8,7 @@ import {
   resetAgentChat,
   toAppError,
 } from "../lib/ipc";
+import { tr } from "../i18n";
 import { selectedItems, useDiagramStore } from "../model/store";
 
 /** 에이전트가 적용했거나 적용하지 못한 편집 명령 한 줄 */
@@ -47,23 +48,24 @@ type ChatState = {
 let nextId = 1;
 
 function stageOf(event: ChatEvent): string | null {
+  const t = tr().agent;
   switch (event.kind) {
     case "starting":
-      return "Claude Code를 실행하는 중 (처음에는 1분쯤 걸릴 수 있습니다)";
+      return t.stageStarting;
     case "connected":
-      return `${event.agent}에 연결했습니다`;
+      return t.stageConnected(event.agent);
     case "requesting":
-      return "요청을 보냈습니다";
+      return t.stageRequesting;
     case "thinking":
-      return "Claude가 생각하는 중";
+      return t.stageThinking;
     case "applied":
     case "rejected":
     case "document":
-      return "다이어그램을 고치는 중";
+      return t.stageEditing;
     case "text":
-      return "답을 쓰는 중";
+      return t.stageWriting;
     case "retrying":
-      return `적용하지 못한 명령 ${event.problems}개를 고쳐 달라고 다시 요청하는 중`;
+      return t.stageRetrying(event.problems);
     default:
       return null;
   }
@@ -107,7 +109,7 @@ export const useChatStore = create<ChatState>()((set, get) => {
             text: "",
             ops: [],
             status: "running",
-            stage: "요청을 준비하는 중",
+            stage: tr().agent.stagePreparing,
             startedAt: Date.now(),
           },
         ],

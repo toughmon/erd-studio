@@ -7,6 +7,7 @@ import { Canvas } from "../canvas/Canvas";
 import { EntityInfoLayer } from "../canvas/EntityInfoLayer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NoticeToast } from "../components/NoticeToast";
+import { useLangSync, useT } from "../i18n";
 import { isWindowFullscreen, setUnsaved, setWindowFullscreen } from "../lib/ipc";
 import { useThemeSync } from "../lib/theme";
 import { useDiagramStore } from "../model/store";
@@ -26,6 +27,7 @@ export function App() {
   useGlobalShortcuts();
   useUnsavedSync();
   useThemeSync();
+  useLangSync();
   useWindowFullscreenSync();
   useAutoSave();
   useAgentDocumentReset();
@@ -80,6 +82,7 @@ function Editor() {
 
 /** 전체화면 위쪽 안내 막대. 잠시 뒤 흐려지고 마우스를 올리면 다시 보인다 */
 function FullscreenBar() {
+  const t = useT();
   const setFullscreen = useDiagramStore((s) => s.setFullscreen);
   const { fitView } = useReactFlow();
   const [idle, setIdle] = useState(false);
@@ -96,18 +99,18 @@ function FullscreenBar() {
           idle ? "opacity-30" : "opacity-100"
         }`}
       >
-        <span className="px-2 text-[12px] text-ink-3">전체화면 보기</span>
+        <span className="px-2 text-[12px] text-ink-3">{t.fullscreen.label}</span>
         <button
           type="button"
           className={button}
           onClick={() => void fitView({ padding: 0.06, maxZoom: 1.25, duration: 200 })}
         >
           <Scan size={14} aria-hidden />
-          화면 맞춤
+          {t.fullscreen.fit}
         </button>
         <button type="button" className={button} onClick={() => setFullscreen(false)}>
           <Minimize2 size={14} aria-hidden />
-          끝내기
+          {t.fullscreen.exit}
           <kbd className="font-mono text-[11px] text-ink-3">Esc</kbd>
         </button>
       </div>

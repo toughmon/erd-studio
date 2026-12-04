@@ -1,12 +1,14 @@
 import { useReactFlow } from "@xyflow/react";
 import { Plus, Search } from "lucide-react";
 import { useMemo, useState } from "react";
+import { useT } from "../i18n";
 import { tintVar } from "../lib/tints";
 import { nameModeOf, selectedItems, useDiagramStore } from "../model/store";
 import { useAddTable } from "../app/actions";
 
 /** 왼쪽 패널: 테이블 목록과 검색 */
 export function TablePanel() {
+  const tt = useT().tablePanel;
   const document = useDiagramStore((s) => s.document);
   const selection = useDiagramStore((s) => s.selection);
   const select = useDiagramStore((s) => s.select);
@@ -43,7 +45,7 @@ export function TablePanel() {
   return (
     <aside className="flex min-h-0 flex-col border-r border-line bg-surface">
       <div className="flex h-10 items-center gap-2 px-3">
-        <h2 className="text-[14px] font-semibold">테이블</h2>
+        <h2 className="text-[14px] font-semibold">{tt.title}</h2>
         <span className="rounded bg-hover px-1.5 font-mono text-[11px] text-ink-2">
           {document.tables.length}
         </span>
@@ -51,7 +53,8 @@ export function TablePanel() {
           type="button"
           onClick={addTable}
           className="ml-auto flex size-6 items-center justify-center rounded-md text-ink-2 hover:bg-hover hover:text-ink"
-          title="테이블 추가"
+          title={tt.add}
+          aria-label={tt.add}
         >
           <Plus size={15} />
         </button>
@@ -63,8 +66,8 @@ export function TablePanel() {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="테이블·컬럼 검색"
-            aria-label="테이블·컬럼 검색"
+            placeholder={tt.search}
+            aria-label={tt.search}
             className="min-w-0 flex-1 bg-transparent text-[12px] outline-none placeholder:text-ink-3"
           />
         </label>
@@ -103,10 +106,10 @@ export function TablePanel() {
           );
         })}
         {document.tables.length > 0 && tables.length === 0 ? (
-          <li className="px-2 py-3 text-[12px] text-ink-3">검색 결과가 없습니다.</li>
+          <li className="px-2 py-3 text-[12px] text-ink-3">{tt.noResults}</li>
         ) : null}
         {document.tables.length === 0 ? (
-          <li className="px-2 py-3 text-[12px] text-ink-3">아직 테이블이 없습니다.</li>
+          <li className="px-2 py-3 text-[12px] text-ink-3">{tt.empty}</li>
         ) : null}
       </ul>
     </aside>

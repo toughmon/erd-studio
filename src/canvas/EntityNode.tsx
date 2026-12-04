@@ -12,6 +12,7 @@ import type { Table } from "../bindings/Table";
 import { Badge } from "../components/Badge";
 import { tintVar } from "../lib/tints";
 import { attributeMarker } from "../model/barker";
+import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
 import { NODE_HEADER_HEIGHT, NODE_ROW_HEIGHT, NODE_WIDTH } from "../model/layout";
 
@@ -32,6 +33,7 @@ const MARKER_CLASS = { "#": "text-pk", "*": "text-ink-2", o: "text-ink-3" } as c
 
 /** 헤더 오른쪽 ⓘ: 엔터티 정보 레이어를 열고 닫는다 (카드 선택·끌기와 따로 동작) */
 function InfoButton({ table, hasComment }: { table: string; hasComment: boolean }) {
+  const t = useT().entity;
   const open = useDiagramStore((s) => s.entityInfo?.table === table);
   return (
     <button
@@ -39,8 +41,8 @@ function InfoButton({ table, hasComment }: { table: string; hasComment: boolean 
       className={`erd-info-button nodrag nopan ml-auto flex size-5 shrink-0 items-center justify-center rounded-full hover:bg-hover hover:text-accent ${
         open ? "bg-accent-soft text-accent" : hasComment ? "text-ink-2" : "text-ink-3"
       }`}
-      title="엔터티 정보 (코멘트·컬럼 한눈에 보기)"
-      aria-label="엔터티 정보"
+      title={t.info}
+      aria-label={t.infoLabel}
       aria-pressed={open}
       onPointerDown={(e) => e.stopPropagation()}
       onClick={(e) => {
@@ -68,6 +70,7 @@ export const EntityNode = memo(function EntityNode({
   data,
   selected,
 }: NodeProps<EntityNodeType>) {
+  const t = useT().entity;
   const { table, nameMode, fkColumns, connectMode, pending } = data;
 
   // 컬럼 이름이 바뀌면 관계선이 붙는 점(핸들)의 위치를 다시 잰다.
@@ -100,7 +103,7 @@ export const EntityNode = memo(function EntityNode({
         position={HandlePosition.Right}
         isConnectable
         className={`erd-connect ${connectMode || selected ? "erd-connect-visible" : ""}`}
-        title="끌어서 자식 테이블에 놓으면 관계를 만듭니다"
+        title={t.connect}
         style={{ top: (NODE_HEADER_HEIGHT - 3) / 2 }}
       />
       <div
@@ -132,7 +135,7 @@ export const EntityNode = memo(function EntityNode({
             className="flex items-center px-2.5 text-[12px] text-ink-3"
             style={{ height: NODE_ROW_HEIGHT }}
           >
-            컬럼 없음
+            {t.noColumns}
           </div>
         ) : null}
         {table.columns.map((col) => {
@@ -153,7 +156,9 @@ export const EntityNode = memo(function EntityNode({
               />
               <span
                 className={`w-3.5 shrink-0 text-center font-mono text-[12px] font-bold ${MARKER_CLASS[marker]}`}
-                aria-label={marker === "#" ? "식별자" : marker === "*" ? "필수" : "선택"}
+                aria-label={
+                  marker === "#" ? t.identifier : marker === "*" ? t.mandatory : t.optional
+                }
               >
                 {marker}
               </span>

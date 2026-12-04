@@ -14,6 +14,7 @@ import type { Position } from "../bindings/Position";
 import type { ReferentialAction } from "../bindings/ReferentialAction";
 import type { Relationship } from "../bindings/Relationship";
 import type { Table } from "../bindings/Table";
+import { tr } from "../i18n";
 import { findTable, isNotNull, sameName } from "./barker";
 
 export type EditResult<T = object> =
@@ -62,7 +63,7 @@ export function addTable(doc: ErdDocument, position: Position): EditResult<{ nam
   }
   const table: Table = {
     name,
-    logicalName: "새 테이블",
+    logicalName: tr().edit.newTable,
     columns: [
       { name: "id", type: "BIGINT UNSIGNED", pk: true, nullable: false, autoIncrement: true },
     ],
@@ -81,10 +82,10 @@ export function updateTable(doc: ErdDocument, name: string, patch: TablePatch): 
 
 export function renameTable(doc: ErdDocument, from: string, to: string): EditResult {
   const next = to.trim();
-  if (!next) return fail("물리명은 비워 둘 수 없습니다");
+  if (!next) return fail(tr().edit.physicalEmpty);
   if (next === from) return ok(doc);
   if (doc.tables.some((t) => t.name !== from && sameName(t.name, next))) {
-    return fail(`이미 있는 테이블 이름입니다: ${next}`);
+    return fail(tr().edit.tableExists(next));
   }
   const renameEnd = <T extends { table: string }>(end: T): T =>
     sameName(end.table, from) ? { ...end, table: next } : end;
@@ -127,7 +128,7 @@ export function moveTable(doc: ErdDocument, name: string, position: Position): E
 
 export function addColumn(doc: ErdDocument, tableName: string): EditResult<{ index: number }> {
   const table = doc.tables.find((t) => t.name === tableName);
-  if (!table) return fail(`테이블을 찾을 수 없습니다: ${tableName}`);
+  if (!table) return fail(tr().edit.tableNotFound(tableName));
   const name = uniqueName(
     `column_${table.columns.length + 1}`,
     table.columns.map((c) => c.name),
@@ -153,19 +154,19 @@ export function updateColumn(
 ): EditResult {
   const table = doc.tables.find((t) => t.name === tableName);
   const column = table?.columns[index];
-  if (!table || !column) return fail("컬럼을 찾을 수 없습니다");
+  if (!table || !column) return fail(tr().edit.columnNotFound);
 
   const next: Column = { ...column, ...patch };
   if (patch.name !== undefined) {
     next.name = patch.name.trim();
-    if (!next.name) return fail("컬럼 이름은 비워 둘 수 없습니다");
+    if (!next.name) return fail(tr().edit.columnEmpty);
     if (table.columns.some((c, i) => i !== index && sameName(c.name, next.name))) {
-      return fail(`이미 있는 컬럼 이름입니다: ${next.name}`);
+      return fail(tr().edit.columnExists(next.name));
     }
   }
   if (patch.type !== undefined) {
     next.type = patch.type.trim();
-    if (!next.type) return fail("데이터 타입은 비워 둘 수 없습니다");
+    if (!next.type) return fail(tr().edit.typeEmpty);
   }
   if (next.pk) next.nullable = false;
 
@@ -336,9 +337,7 @@ function unmigratePk(
   const single = refs.filter((r) => r.to.columns.length === 1);
   if (single.length > 0) {
     const children = single.map((r) => r.from.table).join(", ");
-    return fail(
-      `이 컬럼은 ${children} 관계가 참조하는 유일한 키라 PK를 풀 수 없습니다. 관계를 먼저 지우거나 UNIQUE로 지정하세요`,
-    );
+    return fail(tr().edit.pkReferenced(children));
   }
   let out = doc;
   for (const rel of refs) {
@@ -399,9 +398,7 @@ function syncChildRelationships(doc: ErdDocument, tableName: string): EditResult
     }
     const notNull = fks.every((c) => isNotNull(c!));
     if (notNull && (rel.onDelete === "SET NULL" || rel.onUpdate === "SET NULL")) {
-      return fail(
-        `${rel.to.table} 관계가 SET NULL 동작을 쓰고 있어 FK 컬럼을 NOT NULL로 바꿀 수 없습니다. 관계의 ON DELETE·ON UPDATE를 먼저 바꾸세요`,
-      );
+      return fail(tr().edit.setNullNotNull(rel.to.table));
     }
     const identifying = !sameName(rel.from.table, rel.to.table) && fks.every((c) => c!.pk);
     const from = notNull ? "mandatory" : "optional";
@@ -429,7 +426,7 @@ export function moveColumn(
 ): EditResult<{ index: number }> {
   const table = doc.tables.find((t) => t.name === tableName);
   const target = index + delta;
-  if (!table || target < 0 || target >= table.columns.length) return fail("옮길 수 없습니다");
+  if (!table || target < 0 || target >= table.columns.length) return fail(tr().edit.cannotMove);
   const columns = [...table.columns];
   [columns[index], columns[target]] = [columns[target]!, columns[index]!];
   return ok(
@@ -446,7 +443,7 @@ export function deleteColumn(
 ): EditResult<{ removedRelationships: number }> {
   const table = doc.tables.find((t) => t.name === tableName);
   const column = table?.columns[index];
-  if (!table || !column) return fail("컬럼을 찾을 수 없습니다");
+  if (!table || !column) return fail(tr().edit.columnNotFound);
   const uses = (end: { table: string; columns: string[] }) =>
     sameName(end.table, tableName) && end.columns.some((c) => sameName(c, column.name));
   const relationships = doc.relationships.filter((r) => !uses(r.from) && !uses(r.to));
@@ -483,12 +480,12 @@ export function connectTables(
 ): EditResult<{ index: number; sameParent: boolean; fkColumns: string[] }> {
   const parent = findTable(doc, parentName);
   const child = findTable(doc, childName);
-  if (!parent || !child) return fail("테이블을 찾을 수 없습니다");
+  if (!parent || !child) return fail(tr().edit.tablesNotFound);
   const self = parent.name === child.name;
-  if (self && kind.identifying) return fail("자기 자신과의 관계는 식별 관계로 만들 수 없습니다");
+  if (self && kind.identifying) return fail(tr().edit.selfIdentifying);
   const pkColumns = parent.columns.filter((c) => c.pk);
   if (pkColumns.length === 0) {
-    return fail(`${parent.name}에 기본 키(PK)가 없어 관계를 만들 수 없습니다`);
+    return fail(tr().edit.noPk(parent.name));
   }
 
   const usedAsFk = new Set(
@@ -551,7 +548,7 @@ export function connectTables(
       r.from.columns.join() === fkNames.join() &&
       r.to.columns.join() === parentColumns.join(),
   );
-  if (duplicate) return fail("이미 같은 관계가 있습니다");
+  if (duplicate) return fail(tr().edit.duplicateRelationship);
 
   // 식별 관계의 FK는 PK 컬럼들 바로 뒤에, 아니면 맨 뒤에 넣는다
   if (kind.identifying) {
@@ -597,14 +594,14 @@ export function updateRelationship(
   patch: RelationshipPatch,
 ): EditResult {
   const rel = doc.relationships[index];
-  if (!rel) return fail("관계를 찾을 수 없습니다");
+  if (!rel) return fail(tr().edit.relationshipNotFound);
   const child = findTable(doc, rel.from.table);
-  if (!child) return fail(`테이블을 찾을 수 없습니다: ${rel.from.table}`);
+  if (!child) return fail(tr().edit.tableNotFound(rel.from.table));
 
   const identifying = patch.identifying ?? !!rel.identifying;
   const cardinality = patch.cardinality ?? rel.cardinality;
   if (identifying && sameName(rel.from.table, rel.to.table)) {
-    return fail("자기 자신과의 관계는 식별 관계로 만들 수 없습니다");
+    return fail(tr().edit.selfIdentifying);
   }
   const fkColumns = new Set(rel.from.columns);
   const fkNotNull = child.columns
@@ -612,7 +609,7 @@ export function updateRelationship(
     .every((c) => c.pk || c.nullable === false);
   const childOptional = patch.childOptional ?? !fkNotNull;
   if (identifying && childOptional) {
-    return fail("식별 관계의 자식 쪽은 필수여야 합니다 (FK가 PK에 들어가므로 NULL일 수 없습니다)");
+    return fail(tr().edit.identifyingChildMandatory);
   }
   const parentOptional = patch.parentOptional ?? (rel.optionality?.to ?? "optional") === "optional";
   const singleFk = rel.from.columns.length === 1;
@@ -637,9 +634,7 @@ export function updateRelationship(
   const onDelete = action(patch.onDelete, rel.onDelete);
   const onUpdate = action(patch.onUpdate, rel.onUpdate);
   if (!childOptional && (onDelete === "SET NULL" || onUpdate === "SET NULL")) {
-    return fail(
-      "자식 쪽이 필수(FK가 NOT NULL)라 SET NULL을 쓸 수 없습니다. 자식 쪽을 선택으로 바꾸거나 다른 동작을 고르세요",
-    );
+    return fail(tr().edit.setNullMandatory);
   }
   const nextRel: Relationship = compact({
     ...rel,
@@ -682,7 +677,7 @@ export function setRelationshipRoute(
   patch: RoutePatch | null,
 ): EditResult {
   const rel = doc.relationships[index];
-  if (!rel) return fail("관계를 찾을 수 없습니다");
+  if (!rel) return fail(tr().edit.relationshipNotFound);
   let next: EdgeRoute | undefined;
   if (patch) {
     const merged: EdgeRoute = { ...rel.route };

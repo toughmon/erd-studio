@@ -69,6 +69,7 @@ PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH" \
 │  ├─ canvas/                # 캔버스 (React Flow)
 │  ├─ panels/                # 테이블 목록, 속성 패널
 │  ├─ model/                 # 문서 상태(zustand)
+│  ├─ i18n/                  # 화면 문구 (ko.ts가 기준, en.ts는 같은 키를 모두 채운다)
 │  ├─ lib/ipc.ts             # Rust 커맨드 호출은 모두 여기를 거친다
 │  └─ bindings/              # [생성 파일] Rust 모델에서 만든 TypeScript 타입
 ├─ src-tauri/                # 앱 코어 (Rust)
@@ -76,6 +77,7 @@ PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH" \
 │  ├─ src/validate.rs        # 외부에서 들어온 문서 검증
 │  ├─ src/files.rs           # 파일 크기 제한, 확장자 확인, 인코딩 변환(EUC-KR 등)
 │  ├─ src/commands.rs        # 화면에서 호출하는 IPC 커맨드
+│  ├─ src/i18n.rs            # 대화상자·메뉴·오류 문구의 언어 (tr!, pick)
 │  ├─ capabilities/main.json # 화면에 허용한 권한 목록
 │  ├─ tauri.conf.json        # CSP, 창, 번들 설정
 │  └─ deny.toml              # 의존성 점검 규칙
@@ -86,6 +88,15 @@ PATH="$(brew --prefix llvm)/bin:$(brew --prefix lld)/bin:$PATH" \
 ### 생성 파일
 
 `src/bindings/*.ts`와 `schema/erd-schema.v1.json`은 `src-tauri/src/model.rs`에서 만들어진다. 직접 고치지 말고 `model.rs`를 고친 뒤 `cd src-tauri && cargo test`를 실행한다. CI는 생성 파일이 최신인지 확인한다.
+
+## 화면 언어 (한국어 / English)
+
+툴바와 시작 화면의 **한 | EN** 버튼으로 바꾼다. 고른 언어는 이 PC에 기억하고, 처음에는 OS 언어를 따른다(한국어가 아니면 영어).
+
+- 화면 문구는 `src/i18n/ko.ts`(기준)와 `en.ts`에 있다. 컴포넌트는 `useT()`, 스토어·액션처럼 컴포넌트 밖에서는 `tr()`로 읽는다. 값이 바뀌는 문구는 함수로 둔다(`tables: (n) => ...`).
+- 새 문구는 `ko.ts`에 넣고 `en.ts`에도 채운다. 빠지면 타입 검사가, 영어 문구에 한글이 섞이면 `i18n.test.ts`가 잡는다.
+- Rust 쪽(파일 대화상자, 창 닫기 확인, macOS 메뉴, 오류·검증 메시지, 에이전트 적용 내역)은 화면이 `set_locale`로 알려 준 언어를 쓴다. `tr!("한국어 {x}", "English {x}")`, `pick("한국어", "English")`.
+- 문서 내용(테이블 이름·논리명·코멘트)은 번역하지 않는다. 에이전트는 요청을 쓴 언어로 답한다.
 
 ## 보안 규칙
 

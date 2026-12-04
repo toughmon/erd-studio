@@ -3,6 +3,7 @@
  * 커맨드가 늘면 여기에 타입이 붙은 함수를 추가한다 (타입은 src/bindings에서 가져온다).
  */
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core";
+import { tr } from "../i18n";
 import type { AcpProgress } from "../bindings/AcpProgress";
 import type { AcpStatus } from "../bindings/AcpStatus";
 import type { AgentProfile } from "../bindings/AgentProfile";
@@ -38,15 +39,13 @@ export function toAppError(e: unknown): AppError {
   return { code: "unknown", message: String(e), issues: [] };
 }
 
-const NOT_TAURI: AppError = {
-  code: "not_tauri",
-  message: "데스크톱 앱에서만 쓸 수 있는 기능입니다",
-  issues: [],
-};
+function notTauri(): AppError {
+  return { code: "not_tauri", message: tr().common.desktopOnly, issues: [] };
+}
 
 /** 커맨드를 호출하고, 실패하면 AppError를 던진다 */
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  if (!isTauri()) throw NOT_TAURI;
+  if (!isTauri()) throw notTauri();
   try {
     return await invoke<T>(command, args);
   } catch (e) {
@@ -87,7 +86,7 @@ export function exportSql(text: string, fileName: string): Promise<string | null
  * 저장한 파일 이름을 돌려주고, 취소하면 null
  */
 export async function exportPng(bytes: Uint8Array, fileName: string): Promise<string | null> {
-  if (!isTauri()) throw NOT_TAURI;
+  if (!isTauri()) throw notTauri();
   try {
     return await invoke<string | null>("export_png", bytes, {
       headers: { "x-file-name": encodeURIComponent(fileName) },
@@ -138,6 +137,12 @@ export async function setUnsaved(unsaved: boolean): Promise<void> {
 export async function setWindowTheme(theme: "light" | "dark" | null): Promise<void> {
   if (!isTauri()) return;
   await call<void>("set_window_theme", { theme });
+}
+
+/** 화면 언어를 앱에 알린다. 파일 대화상자·창 닫기 확인·오류 문구·메뉴가 이 언어를 쓴다 */
+export async function setAppLocale(locale: "ko" | "en"): Promise<void> {
+  if (!isTauri()) return;
+  await call<void>("set_locale", { locale });
 }
 
 /** 창을 OS 전체화면으로 바꾸거나 되돌린다 */

@@ -1,11 +1,14 @@
 import { Braces, Database, FilePlus, FolderOpen, Lock } from "lucide-react";
 import type { ReactNode } from "react";
 import { AppLogo } from "../components/AppLogo";
+import { LanguageToggle } from "../components/LanguageToggle";
 import { ThemeToggle } from "../components/ThemeToggle";
+import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
 import { modKey, openFile } from "./actions";
 
 export function StartScreen() {
+  const t = useT();
   const newDocument = useDiagramStore((s) => s.newDocument);
   const loadDocument = useDiagramStore((s) => s.loadDocument);
   const openImport = useDiagramStore((s) => s.openImport);
@@ -24,65 +27,61 @@ export function StartScreen() {
         <div className="mb-8 flex items-center gap-2 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-ink-2">
           <span className="flex items-center gap-1 rounded bg-hover px-1.5 py-0.5 text-[11px] font-medium text-ink">
             <Lock size={11} className="text-success" aria-hidden />
-            오프라인
+            {t.start.offline}
           </span>
-          <span>
-            로컬 파일만 사용합니다. SQL·JSON 가져오기와 에이전트 요청만 Claude Code를 거쳐 외부로
-            전송됩니다
-          </span>
+          <span>{t.start.offlineNote}</span>
         </div>
 
         <div className="mb-8 flex flex-col items-center text-center">
           <AppLogo size={64} className="mb-3 drop-shadow-sm" />
           <h1 className="text-[20px] leading-7 font-semibold">ERD Studio</h1>
-          <p className="mt-1 text-[13px] text-ink-2">
-            사내용 오프라인 ERD 편집기 · MySQL · 바커 표기법
-          </p>
+          <p className="mt-1 text-[13px] text-ink-2">{t.start.tagline}</p>
         </div>
 
         <div className="grid grid-cols-4 gap-2.5">
           <ActionCard
             primary
             icon={<FilePlus size={18} />}
-            title="새 다이어그램"
-            description="빈 캔버스에서 시작"
+            title={t.start.newDiagram}
+            description={t.start.newDiagramDesc}
             shortcut={`${modKey}N`}
             onClick={newDocument}
           />
           <ActionCard
             icon={<FolderOpen size={18} />}
-            title="파일 열기"
-            description=".erd.json 프로젝트"
+            title={t.start.openFile}
+            description={t.start.openFileDesc}
             shortcut={`${modKey}O`}
             onClick={openFile}
           />
           <ActionCard
             icon={<Database size={18} className="text-pk" />}
-            title="SQL 가져오기"
+            title={t.start.importSql}
             description="MySQL DDL · Claude Code"
             onClick={() => openImport("sql")}
           />
           <ActionCard
             icon={<Braces size={18} className="text-fk" />}
-            title="JSON 가져오기"
-            description="스키마 JSON · Claude Code"
+            title={t.start.importJson}
+            description={t.start.importJsonDesc}
             onClick={() => openImport("json")}
           />
         </div>
 
         <div className="mt-8 flex items-center gap-4 text-[12px] text-ink-3">
           <span>
-            <Kbd>{modKey}N</Kbd> 새 다이어그램
+            <Kbd>{modKey}N</Kbd> {t.start.newDiagram}
           </span>
           <span>
-            <Kbd>{modKey}O</Kbd> 파일 열기
+            <Kbd>{modKey}O</Kbd> {t.start.openFile}
           </span>
           <div className="ml-auto flex items-center gap-3">
             {loadSample ? (
               <button type="button" onClick={loadSample} className="text-accent hover:underline">
-                예제 불러오기 (개발용)
+                {t.start.loadSample}
               </button>
             ) : null}
+            <LanguageToggle withLabel />
             <ThemeToggle withLabel />
           </div>
         </div>

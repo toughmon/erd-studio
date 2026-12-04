@@ -1,5 +1,6 @@
 import { UserRound } from "lucide-react";
 import type { AgentProfile } from "../bindings/AgentProfile";
+import { type Messages, useT } from "../i18n";
 
 /** 가져오기와 에이전트 대화가 같이 쓰는 Claude Code 계정 선택 */
 const PROFILE_KEY = "erd-studio.agentProfile";
@@ -20,8 +21,8 @@ export function saveProfileChoice(id: string) {
   }
 }
 
-function profileLabel(p: AgentProfile): string {
-  return `${p.email ?? "계정 정보 없음"} (${p.source})`;
+function profileLabel(p: AgentProfile, t: Messages): string {
+  return `${p.email ?? t.agent.noAccount} (${p.source})`;
 }
 
 /** 가져오기·에이전트에 쓸 Claude Code 계정. 토큰을 다 쓰면 다른 계정으로 바꾼다 */
@@ -36,10 +37,11 @@ export function ProfilePicker({
   disabled: boolean;
   onChange: (id: string) => void;
 }) {
+  const t = useT();
   return (
     <label className="ml-auto flex min-w-0 items-center gap-1.5 text-[12px] text-ink-3">
       <UserRound size={13} aria-hidden />
-      계정
+      {t.agent.account}
       <select
         value={value?.id ?? ""}
         disabled={disabled}
@@ -49,7 +51,7 @@ export function ProfilePicker({
       >
         {profiles.map((p) => (
           <option key={p.id} value={p.id}>
-            {profileLabel(p)}
+            {profileLabel(p, t)}
           </option>
         ))}
       </select>

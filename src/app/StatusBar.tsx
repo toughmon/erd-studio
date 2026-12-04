@@ -1,10 +1,12 @@
 import { Database, Lock, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { AppInfo } from "../bindings/AppInfo";
+import { useLangStore, useT } from "../i18n";
 import { getAppInfo } from "../lib/ipc";
 import { useDiagramStore } from "../model/store";
 
 export function StatusBar() {
+  const t = useT();
   const document = useDiagramStore((s) => s.document);
   const selection = useDiagramStore((s) => s.selection);
   const [info, setInfo] = useState<AppInfo | null>(null);
@@ -24,22 +26,17 @@ export function StatusBar() {
 
   return (
     <footer className="flex h-6 items-center gap-3 border-t border-line bg-surface px-3 text-[11px] text-ink-2">
-      <span
-        className="flex items-center gap-1 font-medium text-ink"
-        title="외부 네트워크 연결 없음"
-      >
+      <span className="flex items-center gap-1 font-medium text-ink" title={t.status.offlineTitle}>
         <Lock size={11} className="text-success" aria-hidden />
-        오프라인
+        {t.status.offline}
       </span>
       <Divider />
-      <span>
-        테이블 {document.tables.length} · 관계 {document.relationships.length}
-      </span>
+      <span>{t.status.counts(document.tables.length, document.relationships.length)}</span>
       {selected ? (
         <>
           <Divider />
           <span>
-            선택: <span className="font-mono text-ink">{selected.name}</span>
+            {t.common.selected}: <span className="font-mono text-ink">{selected.name}</span>
             {selected.logicalName ? ` (${selected.logicalName})` : ""}
           </span>
         </>
@@ -48,26 +45,23 @@ export function StatusBar() {
         <>
           <Divider />
           <span>
-            선택:{" "}
-            {[
-              selection.tables.length > 0 ? `테이블 ${selection.tables.length}개` : null,
-              selection.notes.length > 0 ? `메모 ${selection.notes.length}개` : null,
-            ]
-              .filter(Boolean)
-              .join(" · ")}
+            {t.common.selected}:{" "}
+            {t.common.selection(selection.tables.length, selection.notes.length)}
           </span>
         </>
       ) : selection?.kind === "note" ? (
         <>
           <Divider />
-          <span>선택: 메모</span>
+          <span>
+            {t.common.selected}: {t.status.note}
+          </span>
         </>
       ) : null}
       {selectedRel ? (
         <>
           <Divider />
           <span>
-            선택:{" "}
+            {t.common.selected}:{" "}
             <span className="font-mono text-ink">
               {selectedRel.from.table} → {selectedRel.to.table}
             </span>
@@ -98,24 +92,30 @@ function Divider() {
 
 /** 자동 저장 상태: 저장 위치가 없으면 안내, 저장했으면 시각, 실패하면 이유 */
 function AutoSaveState() {
+  const t = useT();
+  const lang = useLangStore((s) => s.lang);
   const status = useDiagramStore((s) => s.autoSave);
   const hasFile = useDiagramStore((s) => s.fileHandle !== null);
   if (!hasFile) {
-    return <span className="text-ink-3">자동 저장: 처음 한 번 저장하면 10초마다 저장합니다</span>;
+    return <span className="text-ink-3">{t.status.autoSaveNoFile}</span>;
   }
   if (status && "error" in status) {
     return (
       <span className="flex max-w-[480px] items-center gap-1 text-danger" title={status.error}>
         <TriangleAlert size={11} aria-hidden />
-        <span className="truncate">자동 저장 실패: {status.error}</span>
+        <span className="truncate">{t.status.autoSaveFailed(status.error)}</span>
       </span>
     );
   }
   return (
     <span className="text-ink-3">
       {status
-        ? `자동 저장됨 ${new Date(status.at).toLocaleTimeString("ko-KR", { hour12: false })}`
-        : "자동 저장 켜짐 (10초마다)"}
+        ? t.status.autoSaved(
+            new Date(status.at).toLocaleTimeString(lang === "ko" ? "ko-KR" : "en-US", {
+              hour12: false,
+            }),
+          )
+        : t.status.autoSaveOn}
     </span>
   );
 }

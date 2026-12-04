@@ -18,8 +18,8 @@ import type { ReferentialAction } from "../bindings/ReferentialAction";
 import type { Relationship } from "../bindings/Relationship";
 import type { Table } from "../bindings/Table";
 import { Badge } from "../components/Badge";
-import { particle } from "../lib/korean";
-import { HEADER_COLOR_LABEL, HEADER_COLORS, tintVar } from "../lib/tints";
+import { useT } from "../i18n";
+import { HEADER_COLORS, tintVar } from "../lib/tints";
 import {
   attributeMarker,
   findTable,
@@ -33,6 +33,7 @@ import { nameModeOf, useDiagramStore } from "../model/store";
 
 /** 오른쪽 패널: 선택한 테이블 또는 관계의 속성 */
 export function Inspector() {
+  const t = useT();
   const document = useDiagramStore((s) => s.document);
   const selection = useDiagramStore((s) => s.selection);
 
@@ -48,16 +49,20 @@ export function Inspector() {
   return (
     <aside className="flex min-h-0 min-w-0 flex-col border-l border-line bg-surface">
       <div className="flex h-10 shrink-0 items-center gap-1 border-b border-line px-2">
-        <Tab active={!!table} icon={<Table2 size={14} />} label="테이블 속성" />
-        <Tab active={!!relationship} icon={<GitFork size={14} />} label="관계 속성" />
+        <Tab active={!!table} icon={<Table2 size={14} />} label={t.inspector.tableTab} />
+        <Tab
+          active={!!relationship}
+          icon={<GitFork size={14} />}
+          label={t.inspector.relationshipTab}
+        />
         <button
           type="button"
           onClick={() => useChatStore.getState().setOpen(true)}
-          title="에이전트에게 말로 모델 수정 요청 (⌘K / Ctrl+K)"
+          title={t.inspector.agentTitle}
           className="ml-auto flex h-7 items-center gap-1 rounded-md px-2 text-[12px] text-ink-2 hover:bg-hover hover:text-ink"
         >
           <Bot size={14} className="text-accent" aria-hidden />
-          에이전트
+          {t.inspector.agent}
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
@@ -83,37 +88,16 @@ export function Inspector() {
 }
 
 function EmptyHelp() {
+  const t = useT().inspector;
   return (
     <div className="space-y-3 px-1 py-4 text-[12px] text-ink-3">
-      <p className="text-center">캔버스에서 테이블이나 관계선을 선택하세요.</p>
+      <p className="text-center">{t.emptyTitle}</p>
       <ul className="space-y-1.5 rounded-lg border border-line p-3 leading-5">
-        <li>
-          <b className="text-ink-2">테이블 추가</b> — 툴바 버튼
-        </li>
-        <li>
-          <b className="text-ink-2">관계 만들기</b> — 카드 오른쪽 파란 점을 자식 테이블로 끌기, 또는
-          툴바 &lsquo;관계 생성&rsquo; 후 부모 → 자식 클릭
-        </li>
-        <li>
-          <b className="text-ink-2">관계선 옮기기</b> — 선 끝 동그라미를 끌어 카드 테두리 어디로든,
-          선 구간은 옆으로 끌기 (더블클릭: 자동)
-        </li>
-        <li>
-          <b className="text-ink-2">여러 개 선택</b> — 빈 곳을 오른쪽 버튼으로 끌기(또는
-          Shift+끌기), ⌘/Ctrl/Shift+클릭. 고른 것을 함께 끌어 옮기기, ⌘A 전체 선택
-        </li>
-        <li>
-          <b className="text-ink-2">화면 이동</b> — 빈 곳 끌기
-        </li>
-        <li>
-          <b className="text-ink-2">메모</b> — 툴바 &lsquo;메모&rsquo;, 더블클릭해 고치기
-        </li>
-        <li>
-          <b className="text-ink-2">삭제</b> — 선택 후 Delete 키
-        </li>
-        <li>
-          <b className="text-ink-2">되돌리기</b> — ⌘Z / Ctrl+Z
-        </li>
+        {t.help.map(([what, how]) => (
+          <li key={what}>
+            <b className="text-ink-2">{what}</b> — {how}
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -121,6 +105,7 @@ function EmptyHelp() {
 
 /** 메모: 글 고치기와 지우기 (카드에서 더블클릭해도 고칠 수 있다) */
 function NoteProperties({ note }: { note: Note }) {
+  const t = useT();
   const updateNote = useDiagramStore((s) => s.updateNote);
   const deleteSelection = useDiagramStore((s) => s.deleteSelection);
   const setDraftPending = useDiagramStore((s) => s.setDraftPending);
@@ -133,7 +118,7 @@ function NoteProperties({ note }: { note: Note }) {
   useEffect(() => () => setDraftPending(false), [setDraftPending]);
   return (
     <div className="space-y-3">
-      <Section title="메모">
+      <Section title={t.inspector.note}>
         <textarea
           value={draft}
           onChange={(e) => {
@@ -146,8 +131,8 @@ function NoteProperties({ note }: { note: Note }) {
           }}
           rows={10}
           maxLength={16384}
-          placeholder="메모를 입력하세요"
-          aria-label="메모 내용"
+          placeholder={t.note.placeholder}
+          aria-label={t.note.label}
           className="w-full resize-y rounded-md border border-line bg-field px-2.5 py-2 text-[13px] leading-5 outline-none focus:border-accent"
         />
       </Section>
@@ -157,7 +142,7 @@ function NoteProperties({ note }: { note: Note }) {
         className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-danger/40 text-[13px] text-danger hover:bg-danger/10"
       >
         <Trash2 size={14} aria-hidden />
-        메모 삭제 <span className="text-ink-3">(Delete · 되돌리기 가능)</span>
+        {t.inspector.deleteNote} <span className="text-ink-3">{t.common.deleteUndoable}</span>
       </button>
     </div>
   );
@@ -165,18 +150,12 @@ function NoteProperties({ note }: { note: Note }) {
 
 /** 여러 개를 고른 경우: 무엇을 골랐는지와 한꺼번에 지우기 */
 function GroupProperties({ tables, notes }: { tables: string[]; notes: string[] }) {
+  const t = useT();
   const deleteSelection = useDiagramStore((s) => s.deleteSelection);
   return (
     <div className="space-y-3">
-      <Section title="여러 개 선택">
-        <p className="text-[13px] text-ink">
-          {[
-            tables.length > 0 ? `테이블 ${tables.length}개` : null,
-            notes.length > 0 ? `메모 ${notes.length}개` : null,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+      <Section title={t.inspector.multiSelect}>
+        <p className="text-[13px] text-ink">{t.common.selection(tables.length, notes.length)}</p>
         {tables.length > 0 ? (
           <ul className="mt-2 flex flex-wrap gap-1">
             {tables.map((name) => (
@@ -189,9 +168,7 @@ function GroupProperties({ tables, notes }: { tables: string[]; notes: string[] 
             ))}
           </ul>
         ) : null}
-        <p className="mt-3 text-[12px] leading-5 text-ink-3">
-          고른 카드 하나를 끌면 함께 옮겨집니다. ⌘/Ctrl/Shift+클릭으로 더하거나 뺄 수 있습니다.
-        </p>
+        <p className="mt-3 text-[12px] leading-5 text-ink-3">{t.inspector.groupHint}</p>
       </Section>
       <button
         type="button"
@@ -199,7 +176,7 @@ function GroupProperties({ tables, notes }: { tables: string[]; notes: string[] 
         className="flex h-8 w-full items-center justify-center gap-1.5 rounded-md border border-danger/40 text-[13px] text-danger hover:bg-danger/10"
       >
         <Trash2 size={14} aria-hidden />
-        모두 삭제 <span className="text-ink-3">(Delete · 되돌리기 가능)</span>
+        {t.inspector.deleteAll} <span className="text-ink-3">{t.common.deleteUndoable}</span>
       </button>
     </div>
   );
@@ -306,6 +283,8 @@ function CommitInput({
 // ───────────── 테이블 ─────────────
 
 function TableProperties({ table, document }: { table: Table; document: ErdDocument }) {
+  const t = useT();
+  const ti = t.inspector;
   const updateTable = useDiagramStore((s) => s.updateTable);
   const renameTable = useDiagramStore((s) => s.renameTable);
   const addColumn = useDiagramStore((s) => s.addColumn);
@@ -325,30 +304,30 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
 
   return (
     <>
-      <Section title="기본 정보">
-        <FieldLabel>물리명 (PHYSICAL NAME)</FieldLabel>
+      <Section title={ti.basics}>
+        <FieldLabel>{ti.physicalName}</FieldLabel>
         <CommitInput
           key={table.name}
           className={`${inputClass} mb-2.5 font-mono font-semibold`}
           value={table.name}
           onCommit={(next) => renameTable(table.name, next)}
-          ariaLabel="테이블 물리명"
+          ariaLabel={ti.tablePhysical}
         />
-        <FieldLabel>논리명 (LOGICAL NAME)</FieldLabel>
+        <FieldLabel>{ti.logicalName}</FieldLabel>
         <input
           className={`${inputClass} mb-2.5`}
           value={table.logicalName ?? ""}
           onChange={(e) => updateTable(table.name, { logicalName: e.target.value })}
-          aria-label="테이블 논리명"
+          aria-label={ti.tableLogical}
         />
-        <FieldLabel>코멘트 / 설명</FieldLabel>
+        <FieldLabel>{ti.comment}</FieldLabel>
         <textarea
           className={`${fieldClass} mb-2.5 h-28 min-h-16 resize-y py-1.5 leading-5`}
           value={table.comment ?? ""}
           onChange={(e) => updateTable(table.name, { comment: e.target.value })}
-          aria-label="테이블 코멘트"
+          aria-label={ti.tableComment}
         />
-        <FieldLabel>헤더 색상</FieldLabel>
+        <FieldLabel>{ti.headerColor}</FieldLabel>
         <div className="flex flex-wrap gap-1.5">
           {HEADER_COLORS.map((color) => {
             const active = (table.color ?? "slate") === color;
@@ -361,8 +340,8 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
                   active ? "ring-2 ring-focus ring-offset-2 ring-offset-surface" : ""
                 }`}
                 style={{ background: tintVar(color) }}
-                title={HEADER_COLOR_LABEL[color]}
-                aria-label={`헤더 색상 ${HEADER_COLOR_LABEL[color]}`}
+                title={t.tints[color]}
+                aria-label={ti.headerColorOf(t.tints[color])}
                 aria-pressed={active}
               >
                 {active ? <Check size={13} className="text-white" /> : null}
@@ -373,7 +352,7 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
       </Section>
 
       <Section
-        title={`컬럼 ${table.columns.length}`}
+        title={ti.columns(table.columns.length)}
         aside={
           <button
             type="button"
@@ -381,12 +360,12 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
             className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-[12px] hover:bg-hover"
           >
             <Plus size={13} />
-            컬럼 추가
+            {ti.addColumn}
           </button>
         }
       >
         {table.columns.length === 0 ? (
-          <p className="text-[12px] text-ink-3">컬럼이 없습니다.</p>
+          <p className="text-[12px] text-ink-3">{ti.noColumns}</p>
         ) : null}
         <ul className="-mx-1 space-y-0.5">
           {table.columns.map((col, i) => (
@@ -414,7 +393,7 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
         </datalist>
       </Section>
 
-      <Section title="인덱스 및 제약조건">
+      <Section title={ti.indexes}>
         <ul className="space-y-1">
           {pkColumns.length > 0 ? (
             <IndexRow label="PRIMARY" tone="text-pk" columns={pkColumns} kind="PK" />
@@ -429,12 +408,12 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
             />
           ))}
           {pkColumns.length === 0 && (table.indexes ?? []).length === 0 ? (
-            <li className="text-[12px] text-ink-3">없음</li>
+            <li className="text-[12px] text-ink-3">{ti.none}</li>
           ) : null}
         </ul>
       </Section>
 
-      <DangerButton label="테이블 삭제" onClick={() => deleteTable(table.name)} />
+      <DangerButton label={ti.deleteTable} onClick={() => deleteTable(table.name)} />
     </>
   );
 }
@@ -487,6 +466,7 @@ function ColumnRow({
   onMoved: (to: number) => void;
   onDeleted: () => void;
 }) {
+  const ti = useT().inspector;
   const updateColumn = useDiagramStore((s) => s.updateColumn);
   const moveColumn = useDiagramStore((s) => s.moveColumn);
   const deleteColumn = useDiagramStore((s) => s.deleteColumn);
@@ -534,35 +514,35 @@ function ColumnRow({
         <div className="space-y-2 px-2 pt-0.5 pb-2.5">
           <div className="grid grid-cols-2 gap-2">
             <label>
-              <FieldLabel>물리명</FieldLabel>
+              <FieldLabel>{ti.physical}</FieldLabel>
               <CommitInput
                 key={col.name}
                 className={`${inputClass} bg-surface font-mono`}
                 value={col.name}
                 onCommit={(next) => updateColumn(table.name, index, { name: next })}
                 autoFocus={autoFocus}
-                ariaLabel="컬럼 물리명"
+                ariaLabel={ti.columnPhysical}
               />
             </label>
             <label>
-              <FieldLabel>논리명</FieldLabel>
+              <FieldLabel>{ti.logical}</FieldLabel>
               <input
                 className={`${inputClass} bg-surface`}
                 value={col.logicalName ?? ""}
                 onChange={(e) => patch({ logicalName: e.target.value })}
-                aria-label="컬럼 논리명"
+                aria-label={ti.columnLogical}
               />
             </label>
           </div>
           <label className="block">
-            <FieldLabel>데이터 타입</FieldLabel>
+            <FieldLabel>{ti.dataType}</FieldLabel>
             <CommitInput
               key={col.type}
               className={`${inputClass} bg-surface font-mono`}
               value={col.type}
               onCommit={(next) => updateColumn(table.name, index, { type: next.toUpperCase() })}
               list="mysql-types"
-              ariaLabel="데이터 타입"
+              ariaLabel={ti.dataType}
             />
           </label>
           <div className="flex flex-wrap gap-1">
@@ -571,7 +551,7 @@ function ColumnRow({
               label="NOT NULL"
               active={isNotNull(col)}
               disabled={!!col.pk}
-              title={col.pk ? "기본 키는 항상 NOT NULL입니다" : undefined}
+              title={col.pk ? ti.pkNotNull : undefined}
               onClick={() => patch({ nullable: !col.nullable })}
             />
             <Toggle
@@ -587,30 +567,30 @@ function ColumnRow({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label>
-              <FieldLabel>기본값</FieldLabel>
+              <FieldLabel>{ti.defaultValue}</FieldLabel>
               <input
                 className={`${inputClass} bg-surface font-mono`}
                 value={col.default ?? ""}
                 onChange={(e) => patch({ default: e.target.value })}
-                placeholder="없음"
+                placeholder={ti.none}
                 spellCheck={false}
-                aria-label="기본값"
+                aria-label={ti.defaultValue}
               />
             </label>
             <label>
-              <FieldLabel>코멘트</FieldLabel>
+              <FieldLabel>{ti.columnCommentLabel}</FieldLabel>
               <input
                 className={`${inputClass} bg-surface`}
                 value={col.comment ?? ""}
                 onChange={(e) => patch({ comment: e.target.value })}
-                aria-label="컬럼 코멘트"
+                aria-label={ti.columnComment}
               />
             </label>
           </div>
           {fkTarget ? <p className="font-mono text-[11px] text-ink-3">FK → {fkTarget}</p> : null}
           <div className="flex items-center gap-1 pt-0.5">
             <SmallButton
-              label="위로"
+              label={ti.moveUp}
               icon={<ArrowUp size={13} />}
               disabled={index === 0}
               onClick={() => {
@@ -619,7 +599,7 @@ function ColumnRow({
               }}
             />
             <SmallButton
-              label="아래로"
+              label={ti.moveDown}
               icon={<ArrowDown size={13} />}
               disabled={index === table.columns.length - 1}
               onClick={() => {
@@ -636,7 +616,7 @@ function ColumnRow({
               className="ml-auto flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-danger hover:bg-danger/10"
             >
               <Trash2 size={13} />
-              컬럼 삭제
+              {ti.deleteColumn}
             </button>
           </div>
         </div>
@@ -702,6 +682,7 @@ function SmallButton({
 }
 
 function DangerButton({ label, onClick }: { label: string; onClick: () => void }) {
+  const t = useT();
   return (
     <button
       type="button"
@@ -710,7 +691,7 @@ function DangerButton({ label, onClick }: { label: string; onClick: () => void }
     >
       <Trash2 size={14} />
       {label}
-      <span className="text-ink-3">(Delete · 되돌리기 가능)</span>
+      <span className="text-ink-3">{t.common.deleteUndoable}</span>
     </button>
   );
 }
@@ -754,6 +735,7 @@ function RelationshipProperties({
   relationship: Relationship;
   document: ErdDocument;
 }) {
+  const ti = useT().inspector;
   const updateRelationship = useDiagramStore((s) => s.updateRelationship);
   const deleteRelationship = useDiagramStore((s) => s.deleteRelationship);
   const setRelationshipRoute = useDiagramStore((s) => s.setRelationshipRoute);
@@ -774,28 +756,26 @@ function RelationshipProperties({
   };
 
   const childSentence =
-    opt.from === "mandatory"
-      ? `각 ${particle(child, "은", "는")} 반드시 하나의 ${parent}에 속한다.`
-      : `각 ${particle(child, "은", "는")} 하나의 ${parent}에 속할 수 있다.`;
+    opt.from === "mandatory" ? ti.childMandatory(child, parent) : ti.childOptional(child, parent);
   const parentSentence = many
     ? opt.to === "mandatory"
-      ? `각 ${particle(parent, "은", "는")} 반드시 하나 이상의 ${particle(child, "을", "를")} 가진다.`
-      : `각 ${particle(parent, "은", "는")} 여러 ${particle(child, "을", "를")} 가질 수 있다.`
+      ? ti.parentManyMandatory(parent, child)
+      : ti.parentManyOptional(parent, child)
     : opt.to === "mandatory"
-      ? `각 ${particle(parent, "은", "는")} 반드시 하나의 ${particle(child, "을", "를")} 가진다.`
-      : `각 ${particle(parent, "은", "는")} 하나의 ${particle(child, "을", "를")} 가질 수 있다.`;
+      ? ti.parentOneMandatory(parent, child)
+      : ti.parentOneOptional(parent, child);
 
   return (
     <>
-      <Section title="바커 읽기">
+      <Section title={ti.barker}>
         <p className="text-[13px] leading-5">{childSentence}</p>
         <p className="mt-1 text-[13px] leading-5">{parentSentence}</p>
       </Section>
 
-      <Section title="관계 설정">
+      <Section title={ti.settings}>
         <div className="space-y-2.5">
           <Choice
-            label="차수"
+            label={ti.cardinality}
             value={rel.cardinality}
             options={[
               ["many-to-one", "1 : N"],
@@ -804,29 +784,29 @@ function RelationshipProperties({
             onChange={(cardinality) => update({ cardinality })}
           />
           <Choice
-            label="식별 관계"
+            label={ti.identifying}
             value={rel.identifying ? "yes" : "no"}
             options={[
-              ["no", "비식별"],
-              ["yes", "식별 (FK가 PK)"],
+              ["no", ti.nonIdentifyingOption],
+              ["yes", ti.identifyingOption],
             ]}
             onChange={(v) => update({ identifying: v === "yes" })}
           />
           <Choice
-            label={`자식 쪽 (${rel.from.table})`}
+            label={ti.childSide(rel.from.table)}
             value={opt.from}
             options={[
-              ["mandatory", "필수 · 실선"],
-              ["optional", "선택 · 점선"],
+              ["mandatory", ti.mandatoryOption],
+              ["optional", ti.optionalOption],
             ]}
             onChange={(v) => update({ childOptional: v === "optional" })}
           />
           <Choice
-            label={`부모 쪽 (${rel.to.table})`}
+            label={ti.parentSide(rel.to.table)}
             value={opt.to}
             options={[
-              ["mandatory", "필수 · 실선"],
-              ["optional", "선택 · 점선"],
+              ["mandatory", ti.mandatoryOption],
+              ["optional", ti.optionalOption],
             ]}
             onChange={(v) => update({ parentOptional: v === "optional" })}
           />
@@ -845,38 +825,34 @@ function RelationshipProperties({
         </div>
       </Section>
 
-      <Section title="연결 컬럼">
+      <Section title={ti.columnsSection}>
         <dl className="grid grid-cols-[72px_1fr] gap-x-2 gap-y-1.5 text-[12px]">
-          <dt className="text-ink-2">자식 (FK)</dt>
+          <dt className="text-ink-2">{ti.childFk}</dt>
           <dd className="min-w-0 truncate font-mono">
             {rel.from.table}.{rel.from.columns.join(", ")}
           </dd>
-          <dt className="text-ink-2">부모 (참조)</dt>
+          <dt className="text-ink-2">{ti.parentRef}</dt>
           <dd className="min-w-0 truncate font-mono">
             {rel.to.table}.{rel.to.columns.join(", ")}
           </dd>
-          <dt className="text-ink-2">선 경로</dt>
+          <dt className="text-ink-2">{ti.route}</dt>
           <dd className="flex min-w-0 items-center gap-2">
-            {rel.route ? "직접 옮김" : "자동"}
+            {rel.route ? ti.routeManual : ti.routeAuto}
             {rel.route ? (
               <button
                 type="button"
                 onClick={() => setRelationshipRoute(index, null)}
                 className="ml-auto h-5 rounded border border-line px-1.5 text-[11px] hover:bg-hover"
               >
-                자동 경로로
+                {ti.routeReset}
               </button>
             ) : null}
           </dd>
         </dl>
-        <p className="mt-2 text-[11px] leading-4 text-ink-3">
-          선 양 끝의 동그라미를 끌면 카드 테두리(위·아래·왼쪽·오른쪽) 어디로든 옮겨집니다. 카드에
-          붙은 구간을 옆으로 끌면 선 끝도 함께 움직이고, 가운데 꺾인 구간은 그 자리에서 옮겨집니다.
-          선을 더블클릭하면 자동으로 돌아갑니다.
-        </p>
+        <p className="mt-2 text-[11px] leading-4 text-ink-3">{ti.routeHelp}</p>
       </Section>
 
-      <DangerButton label="관계 삭제" onClick={() => deleteRelationship(index)} />
+      <DangerButton label={ti.deleteRelationship} onClick={() => deleteRelationship(index)} />
     </>
   );
 }
@@ -923,6 +899,7 @@ function ActionSelect({
   value: ReferentialAction | undefined;
   onChange: (value: ReferentialAction | null) => void;
 }) {
+  const ti = useT().inspector;
   return (
     <label>
       <FieldLabel>{label}</FieldLabel>
@@ -931,7 +908,7 @@ function ActionSelect({
         value={value ?? ""}
         onChange={(e) => onChange((e.target.value || null) as ReferentialAction | null)}
       >
-        <option value="">지정 안 함</option>
+        <option value="">{ti.actionUnset}</option>
         {ACTIONS.map((a) => (
           <option key={a} value={a}>
             {a}

@@ -1,4 +1,5 @@
 import { memo, useEffect, useState } from "react";
+import { useT } from "../i18n";
 import {
   CROW_COLS,
   CROW_FRAME_COUNT,
@@ -76,7 +77,7 @@ export const PixelCrow = memo(function PixelCrow({
   scale = 3,
   shadow = true,
   className,
-  label = "작업 중",
+  label,
 }: {
   scale?: number;
   /** 바닥 그림자 (막대 위에 띄울 때는 끈다) */
@@ -84,6 +85,7 @@ export const PixelCrow = memo(function PixelCrow({
   className?: string;
   label?: string;
 }) {
+  const working = useT().common.working;
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -101,7 +103,7 @@ export const PixelCrow = memo(function PixelCrow({
   return (
     <svg
       role="img"
-      aria-label={label}
+      aria-label={label ?? working}
       width={CROW_COLS * scale}
       height={CROW_ROWS * scale}
       viewBox={`0 0 ${CROW_COLS} ${CROW_ROWS}`}

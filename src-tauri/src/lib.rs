@@ -1,3 +1,7 @@
+// 문구 매크로(tr!)를 다른 모듈보다 먼저 정의한다
+#[macro_use]
+pub mod i18n;
+
 pub mod acp;
 pub mod commands;
 pub mod documents;
@@ -30,6 +34,7 @@ pub fn run() {
             commands::agent_chat,
             commands::agent_chat_cancel,
             commands::agent_chat_reset,
+            i18n::set_locale,
             window_guard::set_unsaved,
             window_guard::set_window_theme,
             window_guard::set_window_fullscreen,
