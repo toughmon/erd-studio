@@ -4,6 +4,9 @@ import type { ErdDocument } from "../bindings/ErdDocument";
 import { resolveOptionality } from "./barker";
 import {
   addColumn,
+  addIndex,
+  deleteIndex,
+  updateIndex,
   addTable,
   connectTables,
   deleteColumn,
@@ -371,5 +374,55 @@ describe("관계선 경로", () => {
     const moved = must(setRelationshipRoute(sampleDoc, 0, { x: 320 })).doc;
     const r = must(updateRelationship(moved, 0, { onDelete: "CASCADE" }));
     expect(r.doc.relationships[0]!.route).toEqual({ x: 320 });
+  });
+});
+
+describe("인덱스 편집", () => {
+  const base: ErdDocument = {
+    format: "erd-schema",
+    version: 1,
+    dialect: "mysql",
+    tables: [
+      {
+        name: "member",
+        columns: [
+          { name: "id", type: "BIGINT", pk: true, nullable: false },
+          { name: "email", type: "VARCHAR(255)", nullable: false },
+          { name: "name", type: "VARCHAR(50)", nullable: true },
+        ],
+      },
+    ],
+    relationships: [],
+  };
+
+  it("추가하면 PK가 아닌 첫 컬럼으로 이름을 붙인다", () => {
+    const r = addIndex(base, "member");
+    expect(r.ok && r.doc.tables[0]!.indexes).toEqual([
+      { name: "idx_member_email", columns: ["email"] },
+    ]);
+  });
+
+  it("이름·컬럼·UNIQUE를 바꾸고, 잘못된 값은 거절한다", () => {
+    const added = addIndex(base, "member");
+    if (!added.ok) throw new Error();
+    const r = updateIndex(added.doc, "member", 0, {
+      name: "uq_member_email_name",
+      columns: ["email", "name"],
+      unique: true,
+    });
+    expect(r.ok && r.doc.tables[0]!.indexes![0]).toEqual({
+      name: "uq_member_email_name",
+      columns: ["email", "name"],
+      unique: true,
+    });
+    expect(updateIndex(added.doc, "member", 0, { name: " " }).ok).toBe(false);
+    expect(updateIndex(added.doc, "member", 0, { columns: [] }).ok).toBe(false);
+  });
+
+  it("지우면 인덱스 목록이 비면 속성도 뺀다", () => {
+    const added = addIndex(base, "member");
+    if (!added.ok) throw new Error();
+    const r = deleteIndex(added.doc, "member", 0);
+    expect(r.ok && "indexes" in r.doc.tables[0]!).toBe(false);
   });
 });

@@ -8,6 +8,7 @@ import type { AnchorSide } from "../bindings/AnchorSide";
 import type { EdgeAnchor } from "../bindings/EdgeAnchor";
 import type { EdgeRoute } from "../bindings/EdgeRoute";
 import type { ErdDocument } from "../bindings/ErdDocument";
+import type { Index } from "../bindings/Index";
 import type { Note } from "../bindings/Note";
 import type { Optionality } from "../bindings/Optionality";
 import type { Position } from "../bindings/Position";
@@ -461,6 +462,64 @@ export function deleteColumn(
     { ...next, relationships },
     { removedRelationships: doc.relationships.length - relationships.length },
   );
+}
+
+// ───────────── 인덱스 ─────────────
+
+export type IndexPatch = { name?: string; columns?: string[]; unique?: boolean };
+
+function setIndexes(t: Table, indexes: Index[]): Table {
+  return compact({ ...t, indexes: indexes.length > 0 ? indexes : undefined });
+}
+
+/** 인덱스를 더한다. 처음 컬럼은 PK가 아닌 첫 컬럼(없으면 첫 컬럼) */
+export function addIndex(doc: ErdDocument, tableName: string): EditResult<{ index: number }> {
+  const table = doc.tables.find((t) => t.name === tableName);
+  if (!table) return fail(tr().edit.tableNotFound(tableName));
+  const first = table.columns.find((c) => !c.pk) ?? table.columns[0];
+  if (!first) return fail(tr().edit.indexNeedsColumn);
+  const indexes = table.indexes ?? [];
+  const name = uniqueName(
+    `idx_${table.name}_${first.name}`,
+    doc.tables.flatMap((t) => (t.indexes ?? []).map((ix) => ix.name)),
+  );
+  const next = mapTable(doc, tableName, (t) =>
+    setIndexes(t, [...indexes, { name, columns: [first.name] }]),
+  );
+  return ok(next, { index: indexes.length });
+}
+
+export function updateIndex(
+  doc: ErdDocument,
+  tableName: string,
+  index: number,
+  patch: IndexPatch,
+): EditResult {
+  const table = doc.tables.find((t) => t.name === tableName);
+  const current = table?.indexes?.[index];
+  if (!table || !current) return fail(tr().edit.indexNotFound);
+  const next: Index = { ...current };
+  if (patch.name !== undefined) {
+    const name = patch.name.trim();
+    if (!name) return fail(tr().edit.indexNameEmpty);
+    const taken = (table.indexes ?? []).some((ix, i) => i !== index && sameName(ix.name, name));
+    if (taken) return fail(tr().edit.indexExists(name));
+    next.name = name;
+  }
+  if (patch.columns !== undefined) {
+    if (patch.columns.length === 0) return fail(tr().edit.indexNeedsColumn);
+    next.columns = patch.columns;
+  }
+  if (patch.unique !== undefined) next.unique = patch.unique;
+  const indexes = (table.indexes ?? []).map((ix, i) => (i === index ? compact(next) : ix));
+  return ok(mapTable(doc, tableName, (t) => setIndexes(t, indexes)));
+}
+
+export function deleteIndex(doc: ErdDocument, tableName: string, index: number): EditResult {
+  const table = doc.tables.find((t) => t.name === tableName);
+  if (!table?.indexes?.[index]) return fail(tr().edit.indexNotFound);
+  const indexes = table.indexes.filter((_, i) => i !== index);
+  return ok(mapTable(doc, tableName, (t) => setIndexes(t, indexes)));
 }
 
 // ───────────── 관계 ─────────────

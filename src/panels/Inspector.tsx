@@ -293,6 +293,8 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
   const pkColumns = table.columns.filter((c) => c.pk).map((c) => c.name);
   const [open, setOpen] = useState<number | null>(null);
   const [focusNew, setFocusNew] = useState(false);
+  const [openIndex, setOpenIndex] = useState<number | null>(null);
+  const addIndex = useDiagramStore((s) => s.addIndex);
 
   const add = () => {
     const index = addColumn(table.name);
@@ -393,18 +395,35 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
         </datalist>
       </Section>
 
-      <Section title={ti.indexes}>
+      <Section
+        title={ti.indexes}
+        aside={
+          <button
+            type="button"
+            onClick={() => {
+              const index = addIndex(table.name);
+              if (index !== null) setOpenIndex(index);
+            }}
+            disabled={table.columns.length === 0}
+            className="flex h-6 items-center gap-1 rounded-md border border-line px-1.5 text-[12px] hover:bg-hover disabled:opacity-40"
+          >
+            <Plus size={13} />
+            {ti.addIndex}
+          </button>
+        }
+      >
         <ul className="space-y-1">
           {pkColumns.length > 0 ? (
             <IndexRow label="PRIMARY" tone="text-pk" columns={pkColumns} kind="PK" />
           ) : null}
-          {(table.indexes ?? []).map((idx) => (
-            <IndexRow
-              key={idx.name}
-              label={idx.name}
-              tone="text-fk"
-              columns={idx.columns}
-              kind={idx.unique ? "UNIQUE" : "INDEX"}
+          {(table.indexes ?? []).map((_, i) => (
+            <IndexEditor
+              key={`${i}:${(table.indexes ?? []).length}`}
+              table={table}
+              index={i}
+              open={openIndex === i}
+              onToggle={() => setOpenIndex(openIndex === i ? null : i)}
+              onDeleted={() => setOpenIndex(null)}
             />
           ))}
           {pkColumns.length === 0 && (table.indexes ?? []).length === 0 ? (
@@ -712,6 +731,114 @@ function IndexRow({
       <span className={`font-semibold ${tone}`}>{label}</span>
       <span className="truncate text-ink-2">({columns.join(", ")})</span>
       <span className="ml-auto text-ink-3">{kind}</span>
+    </li>
+  );
+}
+
+/** 인덱스 한 줄: 누르면 이름·UNIQUE·컬럼을 고칠 수 있게 펼친다 */
+function IndexEditor({
+  table,
+  index,
+  open,
+  onToggle,
+  onDeleted,
+}: {
+  table: Table;
+  index: number;
+  open: boolean;
+  onToggle: () => void;
+  onDeleted: () => void;
+}) {
+  const ti = useT().inspector;
+  const updateIndex = useDiagramStore((s) => s.updateIndex);
+  const deleteIndex = useDiagramStore((s) => s.deleteIndex);
+  const showNotice = useDiagramStore((s) => s.showNotice);
+  const idx = table.indexes?.[index];
+  if (!idx) return null;
+  const patch = (p: Parameters<typeof updateIndex>[2]) => {
+    const error = updateIndex(table.name, index, p);
+    if (error) showNotice({ tone: "error", title: error });
+  };
+  const toggleColumn = (name: string) => {
+    const has = idx.columns.some((c) => c.toLowerCase() === name.toLowerCase());
+    patch({
+      columns: has
+        ? idx.columns.filter((c) => c.toLowerCase() !== name.toLowerCase())
+        : [...idx.columns, name],
+    });
+  };
+  return (
+    <li className={`rounded-md border ${open ? "border-accent/60" : "border-line"} bg-field`}>
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2 px-2 py-1 text-left font-mono text-[11px]"
+      >
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        <span className="truncate font-semibold text-fk">{idx.name}</span>
+        <span className="truncate text-ink-2">({idx.columns.join(", ")})</span>
+        <span className="ml-auto text-ink-3">{idx.unique ? "UNIQUE" : "INDEX"}</span>
+      </button>
+      {open ? (
+        <div className="space-y-2 border-t border-line px-2 pt-2 pb-2.5">
+          <label className="block">
+            <FieldLabel>{ti.indexName}</FieldLabel>
+            <CommitInput
+              key={idx.name}
+              className={`${inputClass} bg-surface font-mono`}
+              value={idx.name}
+              onCommit={(name) => updateIndex(table.name, index, { name })}
+              ariaLabel={ti.indexName}
+            />
+          </label>
+          <div className="flex flex-wrap gap-1">
+            <Toggle
+              label={ti.unique}
+              active={!!idx.unique}
+              onClick={() => patch({ unique: !idx.unique })}
+            />
+          </div>
+          <div>
+            <FieldLabel>{ti.indexColumns}</FieldLabel>
+            <ul className="flex flex-wrap gap-1">
+              {table.columns.map((c) => {
+                const at = idx.columns.findIndex((n) => n.toLowerCase() === c.name.toLowerCase());
+                return (
+                  <li key={c.name}>
+                    <button
+                      type="button"
+                      onClick={() => toggleColumn(c.name)}
+                      aria-pressed={at >= 0}
+                      className={`flex h-6 items-center gap-1 rounded border px-1.5 font-mono text-[11px] ${
+                        at >= 0
+                          ? "border-accent bg-accent-soft text-ink"
+                          : "border-line text-ink-2 hover:text-ink"
+                      }`}
+                    >
+                      {at >= 0 ? <span className="text-accent">{at + 1}</span> : null}
+                      {c.name}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="flex pt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                deleteIndex(table.name, index);
+                onDeleted();
+              }}
+              className="ml-auto flex h-6 items-center gap-1 rounded-md px-1.5 text-[12px] text-danger hover:bg-danger/10"
+            >
+              <Trash2 size={13} />
+              {ti.deleteIndex}
+            </button>
+          </div>
+        </div>
+      ) : null}
     </li>
   );
 }

@@ -167,6 +167,10 @@ type DiagramState = {
   updateColumn: (table: string, index: number, patch: edit.ColumnPatch) => string | null;
   moveColumn: (table: string, index: number, delta: -1 | 1) => number | null;
   deleteColumn: (table: string, index: number) => void;
+  addIndex: (table: string) => number | null;
+  /** 실패하면 이유를 돌려준다 */
+  updateIndex: (table: string, index: number, patch: edit.IndexPatch) => string | null;
+  deleteIndex: (table: string, index: number) => void;
 
   connect: (parent: string, child: string) => string | null;
   updateRelationship: (index: number, patch: edit.RelationshipPatch) => string | null;
@@ -585,6 +589,32 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       if (!r.ok) return null;
       commit(r.doc);
       return r.index;
+    },
+
+    addIndex: (table) => {
+      if (agentBusy()) return null;
+      const r = edit.addIndex(get().document, table);
+      if (!r.ok) {
+        notifyError(r.error);
+        return null;
+      }
+      commit(r.doc);
+      return r.index;
+    },
+
+    updateIndex: (table, index, patch) => {
+      if (agentBusy()) return busyError();
+      const r = edit.updateIndex(get().document, table, index, patch);
+      if (!r.ok) return r.error;
+      commit(r.doc, `index:${table}:${index}:${Object.keys(patch).join(",")}`);
+      return null;
+    },
+
+    deleteIndex: (table, index) => {
+      if (agentBusy()) return;
+      const r = edit.deleteIndex(get().document, table, index);
+      if (!r.ok) return notifyError(r.error);
+      commit(r.doc);
     },
 
     deleteColumn: (table, index) => {
