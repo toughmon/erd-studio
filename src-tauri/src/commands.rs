@@ -30,6 +30,8 @@ use crate::validate::{normalize, validate};
 pub struct AppInfo {
     pub name: String,
     pub version: String,
+    /// 빌드한 커밋 (CI가 `ERD_STUDIO_COMMIT`으로 넣는다). 로컬 빌드는 None
+    pub commit: Option<String>,
     pub tauri_version: String,
     pub os: String,
     pub arch: String,
@@ -42,6 +44,9 @@ pub fn app_info(app: tauri::AppHandle) -> AppInfo {
     AppInfo {
         name: pkg.name.clone(),
         version: pkg.version.to_string(),
+        commit: option_env!("ERD_STUDIO_COMMIT")
+            .filter(|c| !c.is_empty())
+            .map(str::to_string),
         tauri_version: tauri::VERSION.to_string(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),

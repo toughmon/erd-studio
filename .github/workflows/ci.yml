@@ -105,8 +105,20 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      # 빌드마다 버전을 올린다: main 푸시는 0.1.<실행 번호>, v* 태그는 태그 버전.
+      # 앱 상태 표시줄과 설치 스크립트가 이 버전·커밋으로 어느 빌드인지 알려 준다
+      - name: Build version
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.1.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "ERD_STUDIO_COMMIT=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          echo "빌드 버전: $v (${GITHUB_SHA::7})"
       # Apple 공증·Windows 코드 서명 없이 빌드한다 (macOS는 ad-hoc 서명)
-      - run: npm run tauri build -- ${{ matrix.args }}
+      # Windows PowerShell은 JSON 인자의 따옴표를 벗겨 내므로 bash로 실행한다
+      - shell: bash
+        run: npm run tauri build -- ${{ matrix.args }} --config '{"version":"${{ steps.version.outputs.version }}"}'
       # 릴리스 주소가 바뀌지 않게 버전 없는 고정 이름으로 바꾼다
       - name: Rename installer
         shell: bash
@@ -149,8 +161,10 @@ jobs:
       - name: Create or update release
         run: |
           short="${GITHUB_SHA::7}"
+          version="0.1.${GITHUB_RUN_NUMBER}"
+          [[ "$TAG" == v* ]] && version="${TAG#v}"
           notes=$(cat <<EOF
-          커밋 ${short}에서 자동으로 만든 설치 파일입니다.
+          버전 ${version} · 커밋 ${short}에서 자동으로 만든 설치 파일입니다.
 
           **macOS** (터미널에 붙여 넣기, 경고 없이 설치)
           \`\`\`

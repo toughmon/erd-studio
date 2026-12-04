@@ -79,7 +79,10 @@ export function StatusBar() {
       {info ? (
         <>
           <Divider />
-          <span className="font-mono">v{info.version}</span>
+          <span className="font-mono" title={info.commit ? `commit ${info.commit}` : undefined}>
+            v{info.version}
+            {info.commit ? ` · ${info.commit}` : ""}
+          </span>
         </>
       ) : null}
     </footer>
