@@ -233,16 +233,33 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
       if (sentPlan) {
         // 가져오는 동안 고친 내용도 살리도록 지금 문서에 합친다
         const current = useDiagramStore.getState().document;
-        const merged = mergeImported(current, result, canvasAspect());
+        const merged = mergeImported(
+          current,
+          result,
+          canvasAspect(),
+          kind === "sql" ? "all" : "comments",
+        );
         const removed = sentPruning
           ? removalsFor(merged.document, sentPlan, result)
           : { tables: [], columns: [], relationships: [] };
         applyMerged(applyRemovals(merged.document, removed));
-        const { addedTables, addedColumns, extendedTables, addedRelationships } = merged.summary;
-        summary =
-          addedTables.length + addedColumns + addedRelationships === 0
-            ? ti.nothingNew
-            : ti.added(addedTables.length, addedColumns, addedRelationships);
+        const {
+          addedTables,
+          addedColumns,
+          extendedTables,
+          addedRelationships,
+          updatedColumns,
+          updatedTables,
+        } = merged.summary;
+        const added = addedTables.length + addedColumns + addedRelationships > 0;
+        const updated = updatedTables.length > 0;
+        summary = [
+          added ? ti.added(addedTables.length, addedColumns, addedRelationships) : null,
+          updated ? ti.updated(updatedTables.length, updatedColumns) : null,
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        if (!summary) summary = ti.nothingNew;
         if (!isEmptyRemovals(removed)) {
           summary += ti.removedSuffix(describeRemovals(removed));
           notes.push(...removalLines(removed));
@@ -250,6 +267,7 @@ export function ImportDialog({ kind: initialKind }: { kind: SourceKind }) {
         if (extendedTables.length > 0) {
           notes.push(ti.extended(listNames(extendedTables)));
         }
+        if (updated) notes.push(ti.updatedList(listNames(updatedTables)));
         const skipped = sentPlan.tables.filter((t) => t.status === "same").length;
         if (skipped > 0) notes.push(ti.skipped(skipped));
         notes.push(ti.keptLayout);
@@ -617,7 +635,12 @@ function SendLine({ plan }: { plan: ImportPlan }) {
       ? ti.changedTables(
           changed
             .map((t) =>
-              t.newColumns.length > 0 ? `${t.name}(+${t.newColumns.join(", ")})` : t.name,
+              t.newColumns.length + t.changedColumns.length > 0
+                ? `${t.name}(${[
+                    ...t.newColumns.map((c) => `+${c}`),
+                    ...t.changedColumns.map((c) => `~${c}`),
+                  ].join(", ")})`
+                : t.name,
             )
             .join(", "),
         )

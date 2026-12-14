@@ -1,10 +1,13 @@
 import type { ErdDocument } from "../bindings/ErdDocument";
+import type { Column } from "../bindings/Column";
 import type { Relationship } from "../bindings/Relationship";
 import type { Table } from "../bindings/Table";
 import { findTable, sameName } from "./barker";
 import { deleteColumn, deleteTable } from "./edit";
 import type { ImportPlan } from "./importPlan";
 import { cardWidth } from "./cardSize";
+import { commentOf } from "./ddl";
+import { normalDefault } from "./importPlan";
 import { autoLayout, DEFAULT_ASPECT } from "./layout";
 
 export type MergeSummary = {
@@ -14,7 +17,53 @@ export type MergeSummary = {
   /** 컬럼이 늘어난 기존 테이블 */
   extendedTables: string[];
   addedRelationships: number;
+  /** 원문에 맞춰 값(타입·NULL·기본값·코멘트 등)을 고친 기존 컬럼 수 */
+  updatedColumns: number;
+  /** 값을 고친 기존 테이블 (테이블 코멘트나 컬럼) */
+  updatedTables: string[];
 };
+
+/** 가져온 결과 중 기존 값을 고칠 항목. JSON은 형식을 몰라 NULL·기본값이 빠질 수 있어 코멘트만 맞춘다 */
+export type SyncScope = "all" | "comments";
+
+/** 논리명·코멘트를 가져온 쪽 값으로 (원문에 코멘트가 없으면 기존 값을 지우지 않는다) */
+function syncComment<T extends { logicalName?: string; comment?: string }>(
+  existing: T,
+  incoming: { logicalName?: string; comment?: string },
+): T | null {
+  const text = commentOf(incoming);
+  if (text === null || text === commentOf(existing)) return null;
+  const next = { ...existing };
+  delete next.logicalName;
+  delete next.comment;
+  if (incoming.logicalName?.trim()) next.logicalName = incoming.logicalName;
+  if (incoming.comment?.trim()) next.comment = incoming.comment;
+  return next;
+}
+
+const sameType = (a: string, b: string) =>
+  a.toUpperCase().replace(/\s+/g, "") === b.toUpperCase().replace(/\s+/g, "");
+
+/** 기존 컬럼을 원문 값에 맞춘다. 바뀐 것이 없으면 null */
+function syncColumn(existing: Column, incoming: Column, scope: SyncScope): Column | null {
+  let next: Column = syncComment(existing, incoming) ?? existing;
+  if (scope === "all") {
+    const patch: Partial<Column> = {};
+    if (incoming.type.trim() && !sameType(incoming.type, existing.type)) patch.type = incoming.type;
+    const notNull = (c: Column) => !!c.pk || c.nullable === false;
+    if (notNull(incoming) !== notNull(existing)) patch.nullable = !notNull(incoming);
+    if (!!incoming.autoIncrement !== !!existing.autoIncrement) {
+      patch.autoIncrement = !!incoming.autoIncrement;
+    }
+    if (Object.keys(patch).length > 0) next = { ...next, ...patch };
+    if (normalDefault(incoming.default) !== normalDefault(existing.default)) {
+      next = { ...next };
+      if (normalDefault(incoming.default) === undefined) delete next.default;
+      else next.default = incoming.default;
+    }
+  }
+  return next === existing ? null : next;
+}
 
 /** 새 테이블을 기존 그림 오른쪽에 둘 때의 간격 */
 const MERGE_GAP = 160;
@@ -46,21 +95,25 @@ function canonicalEnd(doc: ErdDocument, end: Relationship["from"]): Relationship
 }
 
 /**
- * 가져온 결과를 기존 다이어그램에 합친다. 새 부분만 더하고 기존 것은 건드리지 않는다.
+ * 가져온 결과를 기존 다이어그램에 합친다.
  * - 없던 테이블은 통째로 더하고, 기존 그림 오른쪽에 자동 배치한다
- * - 있던 테이블에는 없던 컬럼·인덱스만 덧붙인다 (이름·타입·코멘트 등 기존 값은 그대로)
- * - 없던 관계만 더한다. 기존 관계의 선 경로와 테이블 위치·색은 그대로
+ * - 있던 테이블에는 없던 컬럼·인덱스를 덧붙이고, 있던 컬럼의 값(타입·NULL·기본값·자동 증가·
+ *   논리명·코멘트)과 테이블 논리명·코멘트는 원문에 맞춘다. 원문에 코멘트가 없으면 기존 것을 둔다
+ * - 없던 관계만 더한다. 기존 관계의 선 경로와 테이블 위치·색·카드 폭은 그대로
  */
 export function mergeImported(
   current: ErdDocument,
   imported: ErdDocument,
   aspect = DEFAULT_ASPECT,
+  scope: SyncScope = "all",
 ): { document: ErdDocument; summary: MergeSummary } {
   const summary: MergeSummary = {
     addedTables: [],
     addedColumns: 0,
     extendedTables: [],
     addedRelationships: 0,
+    updatedColumns: 0,
+    updatedTables: [],
   };
   const tables: Table[] = current.tables.map((t) => ({ ...t }));
   const newTables: Table[] = [];
@@ -74,7 +127,23 @@ export function mergeImported(
       summary.addedTables.push(incoming.name);
       continue;
     }
-    const existing = tables[index]!;
+    let existing = tables[index]!;
+    // 있던 컬럼·테이블의 값은 원문에 맞춘다
+    let updated = false;
+    const synced = existing.columns.map((col) => {
+      const match = incoming.columns.find((c) => sameName(c.name, col.name));
+      const next = match ? syncColumn(col, match, scope) : null;
+      if (!next) return col;
+      summary.updatedColumns += 1;
+      updated = true;
+      return next;
+    });
+    const tableComment = syncComment(existing, incoming);
+    if (updated || tableComment) {
+      existing = { ...(tableComment ?? existing), columns: synced };
+      tables[index] = existing;
+      summary.updatedTables.push(existing.name);
+    }
     const columns = incoming.columns.filter(
       (c) => !existing.columns.some((col) => sameName(col.name, c.name)),
     );

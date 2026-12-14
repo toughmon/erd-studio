@@ -68,12 +68,15 @@ const imported: ErdDocument = {
 describe("가져온 결과 합치기", () => {
   const { document, summary } = mergeImported(base, imported);
 
-  it("새 테이블·컬럼·인덱스·관계만 더한다", () => {
+  it("새 테이블·컬럼·인덱스·관계를 더하고, 있던 컬럼의 값은 원문에 맞춘다", () => {
     expect(summary).toEqual({
       addedTables: ["coupon"],
       addedColumns: 1,
       extendedTables: ["member"],
       addedRelationships: 1,
+      // member_id: BIGINT UNSIGNED·자동 증가 → BIGINT, email: VARCHAR(320) → VARCHAR(255)
+      updatedColumns: 2,
+      updatedTables: ["member"],
     });
     expect(document.tables.map((t) => t.name)).toEqual([
       ...base.tables.map((t) => t.name),
@@ -93,10 +96,14 @@ describe("가져온 결과 합치기", () => {
     expect(document.relationships.at(-1)?.to).toEqual({ table: "member", columns: ["member_id"] });
   });
 
-  it("기존 테이블의 값·색·위치와 선 경로는 그대로 둔다", () => {
+  it("기존 테이블의 색·위치와 선 경로는 그대로, 원문에 코멘트가 없으면 논리명도 그대로 둔다", () => {
     const member = document.tables.find((t) => t.name === "member")!;
     expect(member.color).toBe("teal");
-    expect(member.columns.find((c) => c.name === "email")?.type).toBe("VARCHAR(320)");
+    expect(member.logicalName).toBe("회원");
+    const email = member.columns.find((c) => c.name === "email")!;
+    expect(email.type).toBe("VARCHAR(255)");
+    expect(email.logicalName).toBe("이메일");
+    expect(email.nullable).toBe(false);
     expect(document.relationships[0]?.route).toEqual({ x: 123 });
     for (const t of base.tables) expect(document.layout?.[t.name]).toEqual(base.layout?.[t.name]);
   });
@@ -106,12 +113,55 @@ describe("가져온 결과 합치기", () => {
     expect(document.layout?.coupon?.x).toBeGreaterThan(right);
   });
 
-  it("더할 것이 없으면 문서가 그대로다", () => {
+  it("더하거나 고칠 것이 없으면 문서가 그대로다", () => {
     const again = mergeImported(document, imported);
     expect(again.summary.addedTables).toEqual([]);
     expect(again.summary.addedColumns).toBe(0);
     expect(again.summary.addedRelationships).toBe(0);
+    expect(again.summary.updatedTables).toEqual([]);
     expect(again.document.tables).toEqual(document.tables);
+  });
+
+  it("바뀐 코멘트는 논리명·코멘트에 반영하고, 같은 글을 다르게 나눈 것은 그대로 둔다", () => {
+    const withComments: ErdDocument = {
+      ...imported,
+      tables: [
+        {
+          name: "member",
+          logicalName: "회원",
+          comment: "가입한 사용자",
+          columns: [
+            {
+              name: "member_id",
+              type: "BIGINT",
+              pk: true,
+              nullable: false,
+              logicalName: "회원번호",
+            },
+            // 다이어그램의 논리명과 같은 글: 고치지 않는다
+            { name: "email", type: "VARCHAR(255)", nullable: false, comment: "이메일" },
+          ],
+        },
+      ],
+      relationships: [],
+    };
+    const { document: next, summary: s } = mergeImported(document, withComments);
+    const member = next.tables.find((t) => t.name === "member")!;
+    expect(member.logicalName).toBe("회원");
+    expect(member.comment).toBe("가입한 사용자");
+    expect(member.columns[0]?.logicalName).toBe("회원번호");
+    expect(member.columns[1]?.logicalName).toBe("이메일");
+    expect(member.columns[1]?.comment).toBeUndefined();
+    expect(s.updatedColumns).toBe(1);
+    expect(s.updatedTables).toEqual(["member"]);
+  });
+
+  it("JSON(코멘트만 맞춤)은 타입·NULL·기본값을 건드리지 않는다", () => {
+    const { document: next, summary: s } = mergeImported(base, imported, undefined, "comments");
+    const member = next.tables.find((t) => t.name === "member")!;
+    expect(member.columns.find((c) => c.name === "email")?.type).toBe("VARCHAR(320)");
+    expect(member.columns.find((c) => c.name === "member_id")?.autoIncrement).toBe(true);
+    expect(s.updatedColumns).toBe(0);
   });
 });
 

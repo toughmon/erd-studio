@@ -1,6 +1,9 @@
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { SourceKind } from "../bindings/SourceKind";
+import type { Column } from "../bindings/Column";
+import type { Table } from "../bindings/Table";
 import { findTable, sameName } from "./barker";
+import { commentOf } from "./ddl";
 
 /**
  * 기존 다이어그램에 "새 부분만" 가져올 때, 에이전트에 보내기 전에 원문을 거른다.
@@ -10,9 +13,13 @@ import { findTable, sameName } from "./barker";
 
 export type PlannedTable = {
   name: string;
-  /** new: 다이어그램에 없음, changed: 새 컬럼이나 없는 관계가 있음, same: 이미 다 있음 */
+  /** new: 다이어그램에 없음, changed: 새 컬럼·없는 관계·바뀐 값이 있음, same: 이미 다 있음 */
   status: "new" | "changed" | "same";
   newColumns: string[];
+  /** 타입·NULL·기본값·코멘트 등 값이 다이어그램과 다른 기존 컬럼 */
+  changedColumns: string[];
+  /** 테이블 코멘트가 다이어그램과 다른지 */
+  commentChanged: boolean;
   /** 원문에 적힌 컬럼 이름 전부. 하나라도 이름을 모르면 null (지울 컬럼을 정하지 않는다) */
   columns: string[] | null;
   /** 원문의 FK (SQL만). 모르면 null */
@@ -41,7 +48,25 @@ export function planImport(kind: SourceKind, text: string, doc: ErdDocument): Im
 
 type ForeignKey = { child: string; columns: string[]; parent: string };
 
-type CreateTable = { name: string; statement: string; columns: string[]; fks: ForeignKey[] };
+/** 원문 컬럼 정의에서 읽은 값. 원문에 없는 것은 undefined */
+type SqlColumn = {
+  name: string;
+  type: string;
+  notNull: boolean;
+  default?: string;
+  autoIncrement: boolean;
+  comment?: string;
+};
+
+type CreateTable = {
+  name: string;
+  statement: string;
+  columns: string[];
+  defs: SqlColumn[];
+  /** 테이블 정의 끝의 COMMENT= */
+  comment?: string;
+  fks: ForeignKey[];
+};
 
 /** 문장을 `;`로 나눈다. 따옴표·백틱 안과 주석은 건너뛰고, 주석은 결과에서 뺀다 */
 export function splitSqlStatements(sql: string): string[] {
@@ -183,25 +208,154 @@ function foreignKeys(child: string, text: string): ForeignKey[] {
   }));
 }
 
+/** 따옴표·괄호 안을 `_`로 덮는다 (길이는 그대로). 키워드를 찾을 때 값 속 글자에 속지 않게 */
+function maskNested(text: string): string {
+  let out = "";
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quote) {
+      out += "_";
+      if (ch === "\\" && quote !== "`") {
+        if (i + 1 < text.length) out += "_";
+        i += 1;
+      } else if (ch === quote) {
+        if (text[i + 1] === quote) {
+          out += "_";
+          i += 1;
+        } else quote = null;
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      out += "_";
+    } else if (ch === "(") {
+      depth += 1;
+      out += depth === 1 ? "(" : "_";
+    } else if (ch === ")") {
+      out += depth === 1 ? ")" : "_";
+      depth -= 1;
+    } else out += depth > 0 ? "_" : ch;
+  }
+  return out;
+}
+
+/** `start`에서 시작하는 따옴표 문자열을 풀어 돌려준다 */
+function readQuoted(text: string, start: number): { value: string; end: number } | null {
+  const quote = text[start];
+  if (quote !== "'" && quote !== '"') return null;
+  let value = "";
+  for (let i = start + 1; i < text.length; i++) {
+    const ch = text[i]!;
+    if (ch === "\\") {
+      const next = text[i + 1] ?? "";
+      value += next === "n" ? "\n" : next === "t" ? "\t" : next;
+      i += 1;
+    } else if (ch === quote) {
+      if (text[i + 1] === quote) {
+        value += quote;
+        i += 1;
+      } else return { value, end: i + 1 };
+    } else value += ch;
+  }
+  return null;
+}
+
+/** 컬럼 정의에서 타입 뒤에 오는 말들 */
+const COLUMN_ATTR =
+  /\s(?:NOT|NULL|DEFAULT|AUTO_INCREMENT|COMMENT|PRIMARY|UNIQUE|KEY|REFERENCES|CHARACTER|CHARSET|COLLATE|GENERATED|AS|CHECK|CONSTRAINT|ON|INVISIBLE|VISIBLE|SRID|STORAGE|COLUMN_FORMAT)\b/i;
+
+function parseColumnDef(name: string, rest: string): SqlColumn {
+  const masked = maskNested(rest);
+  const typeEnd = masked.search(COLUMN_ATTR);
+  const type = (typeEnd === -1 ? rest : rest.slice(0, typeEnd)).trim();
+  const column: SqlColumn = {
+    name,
+    type,
+    notNull: /\bNOT\s+NULL\b/i.test(masked) || /\bPRIMARY\s+KEY\b/i.test(masked),
+    autoIncrement: /\bAUTO_INCREMENT\b/i.test(masked),
+  };
+  const comment = /\bCOMMENT\s+/i.exec(masked);
+  if (comment) {
+    const text = readQuoted(rest, comment.index + comment[0].length)?.value.trim();
+    if (text) column.comment = text;
+  }
+  const def = /\bDEFAULT\s+/i.exec(masked);
+  if (def) {
+    const from = def.index + def[0].length;
+    const quoted = readQuoted(rest, from);
+    if (quoted) column.default = rest.slice(from, quoted.end);
+    else {
+      const m = /^(?:\w+\s*\([^)]*\)|\([^)]*\)|[^\s,]+)/.exec(masked.slice(from));
+      if (m) column.default = rest.slice(from, from + m[0].length);
+    }
+  }
+  return column;
+}
+
+/** CREATE TABLE (...) 뒤 테이블 옵션의 COMMENT */
+function tableComment(tail: string): string | undefined {
+  const m = /\bCOMMENT\s*=?\s*/i.exec(maskNested(tail));
+  if (!m) return undefined;
+  return readQuoted(tail, m.index + m[0].length)?.value.trim() || undefined;
+}
+
 function parseCreateTable(statement: string, name: string): CreateTable | null {
   const open = statement.indexOf("(");
   if (open === -1) return null;
   const body = parenBody(statement, open);
   if (body === null) return null;
   const columns: string[] = [];
+  const defs: SqlColumn[] = [];
   const fks: ForeignKey[] = [];
+  const pk: string[] = [];
   for (const item of splitTopLevel(body)) {
     if (CONSTRAINT_START.test(item)) {
       fks.push(...foreignKeys(name, item));
+      const key = /\bPRIMARY\s+KEY\s*\(([^)]*)\)/i.exec(item);
+      if (key) pk.push(...nameList(key[1] ?? ""));
       continue;
     }
-    const column = bareName(item.match(new RegExp(`^${IDENT}`))?.[0] ?? "");
+    const raw = item.match(new RegExp(`^${IDENT}`))?.[0] ?? "";
+    const column = bareName(raw);
     if (!column) continue;
     columns.push(column);
+    defs.push(parseColumnDef(column, item.slice(raw.length)));
     const ref = item.match(INLINE_REF);
     if (ref) fks.push({ child: name, columns: [column], parent: bareName(ref[1] ?? "") });
   }
-  return { name, statement, columns, fks };
+  for (const def of defs) if (pk.some((p) => sameName(p, def.name))) def.notNull = true;
+  const tail = statement.slice(open + body.length + 2);
+  return { name, statement, columns, defs, comment: tableComment(tail), fks };
+}
+
+/** 타입 비교용: 대소문자·공백 차이는 무시한다 */
+function normalType(type: string): string {
+  return type
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .replace(/\s*([(),])\s*/g, "$1")
+    .trim();
+}
+
+/** 기본값 비교용. 따옴표 안은 그대로, 밖은 대소문자와 `()`를 무시한다. NULL은 없는 것과 같다 */
+export function normalDefault(value: string | undefined): string | undefined {
+  const v = value?.trim();
+  if (!v || /^NULL$/i.test(v)) return undefined;
+  if (/^['"]/.test(v)) return v;
+  return v.toUpperCase().replace(/\(\s*\)$/, "");
+}
+
+/** 원문 컬럼 값이 다이어그램 컬럼과 다른지. 원문에 코멘트가 없으면 코멘트는 비교하지 않는다 */
+function columnDiffers(def: SqlColumn, col: Column): boolean {
+  if (def.type && normalType(def.type) !== normalType(col.type)) return true;
+  const notNull = !!col.pk || col.nullable === false;
+  if (def.notNull !== notNull) return true;
+  if (normalDefault(def.default) !== normalDefault(col.default)) return true;
+  if (def.autoIncrement !== !!col.autoIncrement) return true;
+  return def.comment !== undefined && def.comment !== commentOf(col);
 }
 
 function sameColumns(a: string[], b: string[]): boolean {
@@ -222,6 +376,8 @@ function hasRelationship(doc: ErdDocument, fk: ForeignKey): boolean {
       sameColumns(r.from.columns, fk.columns),
   );
 }
+
+const unchanged = { newColumns: [], changedColumns: [], commentChanged: false };
 
 function planSql(sql: string, doc: ErdDocument): ImportPlan {
   const statements = splitSqlStatements(sql);
@@ -257,15 +413,26 @@ function planSql(sql: string, doc: ErdDocument): ImportPlan {
       fks: fks.map((fk) => ({ columns: fk.columns, parent: fk.parent })),
     };
     const existing = findTable(doc, create.name);
-    if (!existing) return { name: create.name, status: "new", newColumns: [], ...known };
+    if (!existing) return { name: create.name, status: "new", ...unchanged, ...known };
     const newColumns = create.columns.filter(
       (c) => !existing.columns.some((col) => sameName(col.name, c)),
     );
+    const changedColumns = create.defs
+      .filter((def) => {
+        const col = existing.columns.find((c) => sameName(c.name, def.name));
+        return !!col && columnDiffers(def, col);
+      })
+      .map((def) => def.name);
+    const commentChanged = create.comment !== undefined && create.comment !== commentOf(existing);
     const missingFk = fks.some((fk) => !hasRelationship(doc, fk));
+    const changed =
+      newColumns.length > 0 || changedColumns.length > 0 || commentChanged || missingFk;
     return {
       name: create.name,
-      status: newColumns.length > 0 || missingFk ? "changed" : "same",
+      status: changed ? "changed" : "same",
       newColumns,
+      changedColumns,
+      commentChanged,
       ...known,
     };
   });
@@ -357,6 +524,35 @@ function withoutTables(value: JsonValue, drop: Set<JsonObject>): JsonValue | und
   return out;
 }
 
+function normalText(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, "");
+}
+
+/** 코멘트·설명·논리명으로 보이는 키 */
+const COMMENT_KEY = /comment|desc|remark|logical|label|caption|display|korean|alias/i;
+
+/** 객체 안에서 코멘트 성격의 키에 든 문자열 값 */
+function commentsIn(value: JsonValue, key: string | null = null): string[] {
+  if (typeof value === "string") return key && COMMENT_KEY.test(key) && value.trim() ? [value] : [];
+  if (Array.isArray(value)) return value.flatMap((v) => commentsIn(v, key));
+  if (isObject(value)) return Object.entries(value).flatMap(([k, v]) => commentsIn(v, k));
+  return [];
+}
+
+/** 테이블에 이미 있는 이름·논리명·코멘트 */
+function knownTexts(table: Table): Set<string> {
+  const texts: (string | null | undefined)[] = [
+    table.name,
+    table.logicalName,
+    table.comment,
+    commentOf(table),
+  ];
+  for (const col of table.columns) {
+    texts.push(col.name, col.logicalName, col.comment, commentOf(col));
+  }
+  return new Set(texts.filter((s): s is string => !!s).map(normalText));
+}
+
 function mentions(obj: JsonObject, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(^|[^\\w])${escaped}([^\\w]|$)`, "i").test(JSON.stringify(obj));
@@ -378,7 +574,7 @@ function planJson(text: string, doc: ErdDocument): ImportPlan {
   const tables: PlannedTable[] = found.map((t) => {
     const known = { columns: t.columns.every(Boolean) ? t.columns : null, fks: null };
     const existing = findTable(doc, t.name!);
-    if (!existing) return { name: t.name!, status: "new", newColumns: [], ...known };
+    if (!existing) return { name: t.name!, status: "new", ...unchanged, ...known };
     const newColumns = t.columns.filter(
       (c) => c && !existing.columns.some((col) => sameName(col.name, c)),
     );
@@ -394,10 +590,15 @@ function planJson(text: string, doc: ErdDocument): ImportPlan {
             (sameName(r.to.table, t.name!) && sameName(r.from.table, other.name!)),
         ),
     );
+    // 형식을 모르므로, 코멘트 성격의 값 중 다이어그램에 없는 글이 있으면 바뀐 것으로 본다
+    const texts = knownTexts(existing);
+    const edited = commentsIn(t.obj).some((s) => !texts.has(normalText(s)));
     return {
       name: t.name!,
-      status: newColumns.length > 0 || unlinked ? "changed" : "same",
+      status: newColumns.length > 0 || unlinked || edited ? "changed" : "same",
       newColumns,
+      changedColumns: [],
+      commentChanged: false,
       ...known,
     };
   });

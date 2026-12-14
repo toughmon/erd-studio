@@ -28,7 +28,7 @@ export function quoteString(text: string): string {
  * COMMENT에 넣을 글. 가져오기는 짧은 이름을 논리명, 긴 설명을 comment로 나누므로
  * 내보낼 때는 둘을 합친다 (설명이 논리명으로 시작하면 설명만 쓴다)
  */
-function commentOf(item: { logicalName?: string; comment?: string }): string | null {
+export function commentOf(item: { logicalName?: string; comment?: string }): string | null {
   const logical = item.logicalName?.trim();
   const comment = item.comment?.trim();
   if (logical && comment) return comment.startsWith(logical) ? comment : `${logical} - ${comment}`;

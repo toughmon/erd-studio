@@ -388,13 +388,19 @@ export const ko = {
     replacedChars: "일부 글자를 읽지 못해 대체 문자(�)로 바꿨습니다",
     replaceMessage: "가져온 결과로 바꾸면 지금 문서의 변경 내용은 사라집니다. 계속할까요?",
     replaceConfirm: "바꾸고 계속",
-    nothingNew: "새로 추가할 내용이 없었습니다",
+    nothingNew: "새로 추가하거나 고칠 내용이 없었습니다",
     added: (tables: number, columns: number, relationships: number) =>
       `새 테이블 ${tables}개, 컬럼 ${columns}개, 관계 ${relationships}개를 추가했습니다`,
     removedSuffix: (removed: string) => ` · ${removed}를 지웠습니다`,
     extended: (names: string) => `컬럼을 더한 테이블: ${names}`,
+    updated: (tables: number, columns: number) =>
+      columns > 0
+        ? `테이블 ${tables}개에서 컬럼 ${columns}개의 값을 원문에 맞췄습니다`
+        : `테이블 ${tables}개의 코멘트를 원문에 맞췄습니다`,
+    updatedList: (names: string) =>
+      `값을 고친 테이블: ${names} (원문에 코멘트가 없는 항목은 기존 논리명·코멘트를 둡니다)`,
     skipped: (n: number) => `이미 있는 테이블 ${n}개는 보내지 않았습니다`,
-    keptLayout: "남은 테이블의 위치·선·내용은 그대로입니다. 되돌리려면 ⌘Z / Ctrl+Z",
+    keptLayout: "테이블 위치·색·카드 폭과 선 경로는 그대로입니다. 되돌리려면 ⌘Z / Ctrl+Z",
     imported: (tables: number, relationships: number) =>
       `테이블 ${tables}개, 관계 ${relationships}개를 가져왔습니다`,
     checkResult: "Claude Code가 만든 결과입니다. 내용을 확인한 뒤 사용하세요.",

@@ -380,14 +380,20 @@ export const en: Messages = {
     replaceMessage:
       "Replacing it with the import result discards the changes in this document. Continue?",
     replaceConfirm: "Replace and continue",
-    nothingNew: "There was nothing new to add",
+    nothingNew: "There was nothing to add or update",
     added: (tables, columns, relationships) =>
       `Added ${plural(tables, "new table")}, ${plural(columns, "column")} and ${plural(relationships, "relationship")}`,
     removedSuffix: (removed) => ` · deleted ${removed}`,
     extended: (names) => `Tables with new columns: ${names}`,
+    updated: (tables, columns) =>
+      columns > 0
+        ? `Updated ${plural(columns, "column")} in ${plural(tables, "table")} to match the source`
+        : `Updated the comments of ${plural(tables, "table")} to match the source`,
+    updatedList: (names) =>
+      `Updated tables: ${names} (items without a comment in the source keep their logical name and comment)`,
     skipped: (n) => `Did not send ${plural(n, "existing table")}`,
     keptLayout:
-      "The positions, lines and contents of the remaining tables are unchanged. Undo with ⌘Z / Ctrl+Z",
+      "Table positions, colors, card widths and line routes are unchanged. Undo with ⌘Z / Ctrl+Z",
     imported: (tables, relationships) =>
       `Imported ${plural(tables, "table")} and ${plural(relationships, "relationship")}`,
     checkResult: "This was made by Claude Code. Review it before you use it.",
