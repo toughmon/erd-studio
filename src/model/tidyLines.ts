@@ -13,7 +13,7 @@ import type { Position } from "../bindings/Position";
 import type { Table } from "../bindings/Table";
 import { orthogonalRoute, type Point } from "../canvas/route";
 import { findTable, sameName } from "./barker";
-import { NODE_WIDTH, nodeHeight } from "./cardSize";
+import { cardWidth, nodeHeight } from "./cardSize";
 import { pickSides, portPoint } from "./edgeGeometry";
 
 /** 카드와 세로 구간 사이 최소 여백 */
@@ -61,7 +61,12 @@ export function tidyLines(doc: ErdDocument): (EdgeRoute | undefined)[] {
   const layout = doc.layout ?? {};
   const cards: Rect[] = doc.tables
     .filter((t) => layout[t.name])
-    .map((t) => ({ name: t.name, ...xy(layout[t.name]!), w: NODE_WIDTH, h: nodeHeight(t) }));
+    .map((t) => ({
+      name: t.name,
+      ...xy(layout[t.name]!),
+      w: cardWidth(doc, t),
+      h: nodeHeight(t),
+    }));
 
   const edges: Edge[] = [];
   doc.relationships.forEach((rel, index) => {
@@ -70,7 +75,15 @@ export function tidyLines(doc: ErdDocument): (EdgeRoute | undefined)[] {
     const cp = child ? layout[child.name] : undefined;
     const pp = parent ? layout[parent.name] : undefined;
     if (!child || !parent || !cp || !pp) return;
-    edges.push(edgeOf(index, child, cp, parent, pp, rel.from.columns[0], rel.to.columns[0]));
+    edges.push(
+      edgeOf(
+        index,
+        { table: child, at: cp, width: cardWidth(doc, child) },
+        { table: parent, at: pp, width: cardWidth(doc, parent) },
+        rel.from.columns[0],
+        rel.to.columns[0],
+      ),
+    );
   });
 
   const ends = spreadEnds(edges);
@@ -106,31 +119,30 @@ function xy(p: Position): { x: number; y: number } {
   return { x: p.x, y: p.y };
 }
 
+type Card = { table: Table; at: Position; width: number };
+
 function edgeOf(
   index: number,
-  child: Table,
-  cp: Position,
-  parent: Table,
-  pp: Position,
+  { table: child, at: cp, width: cw }: Card,
+  { table: parent, at: pp, width: pw }: Card,
   childColumn: string | undefined,
   parentColumn: string | undefined,
 ): Edge {
   const self = child === parent;
-  const [cs, ps] = pickSides(cp, pp, self);
-  const s = portPoint(child, cp, childColumn ?? "", cs);
-  const t = portPoint(parent, pp, parentColumn ?? "", ps);
+  const [cs, ps] = pickSides(cp, pp, self, cw, pw);
+  const s = portPoint(child, cp, childColumn ?? "", cs, cw);
+  const t = portPoint(parent, pp, parentColumn ?? "", ps, pw);
   const loop = cs === ps;
   let xlo: number;
   let xhi: number;
   if (loop) {
-    // 둘 다 오른쪽: 더 오른쪽 카드 바깥으로 돌아 나간다
-    xlo = Math.max(cp.x, pp.x) + NODE_WIDTH + EDGE_GAP;
+    // 둘 다 오른쪽: 더 오른쪽으로 나온 카드 바깥으로 돌아 나간다
+    xlo = Math.max(cp.x + cw, pp.x + pw) + EDGE_GAP;
     xhi = xlo + LOOP_WIDTH;
   } else {
-    const leftEdge = Math.min(cp.x, pp.x) + NODE_WIDTH;
-    const rightEdge = Math.max(cp.x, pp.x);
-    xlo = leftEdge + EDGE_GAP;
-    xhi = rightEdge - EDGE_GAP;
+    const [left, right] = cp.x < pp.x ? [cp.x + cw, pp.x] : [pp.x + pw, cp.x];
+    xlo = left + EDGE_GAP;
+    xhi = right - EDGE_GAP;
   }
   return {
     index,
@@ -150,8 +162,8 @@ function edgeOf(
     start: s,
     startSide: cs === "L" ? "left" : "right",
     endX: t.x,
-    childRect: { x: cp.x, y: cp.y, width: NODE_WIDTH, height: nodeHeight(child) },
-    parentRect: { x: pp.x, y: pp.y, width: NODE_WIDTH, height: nodeHeight(parent) },
+    childRect: { x: cp.x, y: cp.y, width: cw, height: nodeHeight(child) },
+    parentRect: { x: pp.x, y: pp.y, width: pw, height: nodeHeight(parent) },
   };
 }
 

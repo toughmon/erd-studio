@@ -306,3 +306,23 @@ textarea {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border: 1px solid var(--accent);
 }
+
+/* 엔티티 카드 폭 조절: 오른쪽 가장자리가 손잡이 (머리의 관계 연결 점과 겹치지 않게 머리 아래부터) */
+.react-flow__resize-control.line.erd-width-control {
+  top: 36px;
+  bottom: 6px;
+  height: auto;
+  width: 8px;
+  border: none;
+  background: transparent;
+  cursor: ew-resize;
+}
+.erd-width-grip {
+  height: 100%;
+  width: 100%;
+  border-radius: 3px;
+}
+.erd-width-control:hover .erd-width-grip,
+.react-flow__node.selected .erd-width-grip {
+  background: color-mix(in srgb, var(--accent) 35%, transparent);
+}

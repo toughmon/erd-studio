@@ -3,7 +3,7 @@ import type { EdgeAnchor } from "../bindings/EdgeAnchor";
 import type { Position } from "../bindings/Position";
 import type { Table } from "../bindings/Table";
 
-import { NODE_WIDTH, nodeHeight } from "./cardSize";
+import { cardWidth, nodeHeight } from "./cardSize";
 import { layeredComponent } from "./layeredLayout";
 
 export { routeOf } from "./layeredLayout";
@@ -126,7 +126,7 @@ export function autoArrange(doc: ErdDocument, aspect = DEFAULT_ASPECT): Arrangem
       if (!self) {
         return {
           positions: { [t.name]: { x: 0, y: 0 } },
-          width: NODE_WIDTH,
+          width: cardWidth(doc, t),
           height: nodeHeight(t),
         };
       }

@@ -6,7 +6,6 @@ import { tr } from "../i18n";
 import { renderDiagramPng } from "../lib/exportImage";
 import { exportPng, openDocument, saveDocument, toAppError } from "../lib/ipc";
 import { NOTE_HEIGHT, NOTE_WIDTH } from "../model/edit";
-import { NODE_WIDTH } from "../model/layout";
 import { useDiagramStore } from "../model/store";
 
 export const isMac =
@@ -144,7 +143,8 @@ export function useAddTable(): () => void {
       ? { x: pane.left + pane.width / 2, y: pane.top + pane.height / 2 }
       : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
     const p = screenToFlowPosition(center);
-    addTable({ x: Math.round(p.x - NODE_WIDTH / 2), y: Math.round(p.y - 40) });
+    // 새 테이블은 컬럼이 하나뿐이라 가장 좁은 자동 폭(200)이다
+    addTable({ x: Math.round(p.x - 100), y: Math.round(p.y - 40) });
   }, [addTable, screenToFlowPosition]);
 }
 

@@ -4,7 +4,8 @@ import type { Table } from "../bindings/Table";
 import { findTable, sameName } from "./barker";
 import { deleteColumn, deleteTable } from "./edit";
 import type { ImportPlan } from "./importPlan";
-import { autoLayout, DEFAULT_ASPECT, NODE_WIDTH } from "./layout";
+import { cardWidth } from "./cardSize";
+import { autoLayout, DEFAULT_ASPECT } from "./layout";
 
 export type MergeSummary = {
   addedTables: string[];
@@ -139,7 +140,7 @@ function placeNewTables(
     .map((t) => ({ table: t, p: current.layout?.[t.name] }))
     .filter((e): e is { table: Table; p: { x: number; y: number } } => !!e.p);
   if (placed.length === 0) return local;
-  const right = Math.max(...placed.map((e) => e.p.x + NODE_WIDTH));
+  const right = Math.max(...placed.map((e) => e.p.x + cardWidth(current, e.table)));
   const top = Math.min(...placed.map((e) => e.p.y));
   const shifted: Record<string, { x: number; y: number }> = {};
   for (const [name, p] of Object.entries(local)) {

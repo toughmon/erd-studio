@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import sample from "../../fixtures/json/sample-shop.erd.json";
 import type { ErdDocument } from "../bindings/ErdDocument";
+import { cardWidth } from "./cardSize";
 import { layoutQuality, type LayoutQuality } from "./edgeGeometry";
 import { autoArrange, routeOf } from "./layout";
 import { benchmarkSchemas } from "./testSchemas";
@@ -77,6 +78,6 @@ describe("자동 정렬 품질", () => {
     };
     const { positions, lanes } = autoArrange(doc);
     expect(Object.keys(positions).sort()).toEqual(["a", "b"]);
-    expect(lanes.get(0)).toBeGreaterThan(positions.b!.x + 260);
+    expect(lanes.get(0)).toBeGreaterThan(positions.b!.x + cardWidth(doc, doc.tables[1]!));
   });
 });

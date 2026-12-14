@@ -22,7 +22,7 @@ import type { Position } from "../bindings/Position";
 import type { Table } from "../bindings/Table";
 import { sameName } from "./barker";
 import { layoutQuality } from "./edgeGeometry";
-import { NODE_HEADER_HEIGHT, NODE_ROW_HEIGHT, NODE_WIDTH, nodeHeight } from "./cardSize";
+import { cardWidth, NODE_HEADER_HEIGHT, NODE_ROW_HEIGHT, nodeHeight } from "./cardSize";
 
 /** 같은 단의 카드 사이 간격 */
 const NODE_GAP = 40;
@@ -110,7 +110,7 @@ function dagreRanks(
   g.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 120, marginx: 0, marginy: 0, ranker });
   g.setDefaultEdgeLabel(() => ({}));
   const names = new Set(tables.map((t) => t.name));
-  for (const t of tables) g.setNode(t.name, { width: NODE_WIDTH, height: nodeHeight(t) });
+  for (const t of tables) g.setNode(t.name, { width: cardWidth(doc, t), height: nodeHeight(t) });
   for (const rel of doc.relationships) {
     if (rel.from.table === rel.to.table) continue;
     if (names.has(rel.to.table) && names.has(rel.from.table))
@@ -480,17 +480,23 @@ function layeredWith(
     const ordered = new Map<number, LaneGroup[]>();
     for (const [gap, groups] of groupsByGap) ordered.set(gap, orderLanes([...groups.values()]));
 
+    // 단마다 가장 넓은 카드 폭 (카드는 단의 왼쪽에 맞춘다)
+    const rankWidth: number[] = Array.from({ length: rankCount }, () => 0);
+    for (const t of tables) {
+      const r = nodes.get(t.name)!.rank;
+      rankWidth[r] = Math.max(rankWidth[r]!, cardWidth(doc, t));
+    }
     const rankX: number[] = [];
     let x = 0;
     for (let r = 0; r < rankCount; r++) {
       rankX.push(x);
       const lanes = ordered.get(r)?.length ?? 0;
-      x += NODE_WIDTH + Math.max(MIN_RANK_GAP, 2 * EDGE_GAP + (lanes + 1) * LANE_SPACING);
+      x += rankWidth[r]! + Math.max(MIN_RANK_GAP, 2 * EDGE_GAP + (lanes + 1) * LANE_SPACING);
     }
 
     const lanes = new Map<number, number>();
     for (const [gap, groups] of ordered) {
-      const a = rankX[gap]! + NODE_WIDTH + EDGE_GAP;
+      const a = rankX[gap]! + rankWidth[gap]! + EDGE_GAP;
       const b = (rankX[gap + 1] ?? a + MIN_RANK_GAP) - EDGE_GAP;
       const width = (groups.length - 1) * LANE_SPACING;
       const start = groups.some((g) => g.self) ? a : (a + b) / 2 - width / 2;
@@ -513,7 +519,13 @@ function layeredWith(
       positions[t.name] = { x: rankX[n.rank]!, y: Math.round(n.y - minY) };
       height = Math.max(height, n.y - minY + n.height);
     }
-    return { positions, lanes, ends, width: rankX[rankCount - 1]! + NODE_WIDTH, height };
+    return {
+      positions,
+      lanes,
+      ends,
+      width: rankX[rankCount - 1]! + rankWidth[rankCount - 1]!,
+      height,
+    };
   };
 
   const score = (result: ComponentLayout): number => {

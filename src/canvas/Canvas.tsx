@@ -20,6 +20,7 @@ import type { ErdDocument } from "../bindings/ErdDocument";
 import type { NameMode } from "../bindings/NameMode";
 import { TINT_HEX } from "../lib/tints";
 import { findTable, resolveOptionality, sameName } from "../model/barker";
+import { cardWidth } from "../model/cardSize";
 import { pickSides } from "../model/edgeGeometry";
 import { NOTE_HEIGHT, NOTE_WIDTH, type RelationKind } from "../model/edit";
 import {
@@ -95,6 +96,7 @@ function buildNodes(
     const old = prevNode?.type === "entity" ? prevNode : undefined;
     const fkColumns = (fks.get(table.name.toLowerCase()) ?? EMPTY_SET) as Set<string>;
     const pending = pendingParent === table.name;
+    const width = cardWidth(doc, table);
     const data =
       old &&
       old.data.table === table &&
@@ -110,12 +112,13 @@ function buildNodes(
       old &&
       old.data === data &&
       old.selected === selected &&
+      old.width === width &&
       old.position.x === position.x &&
       old.position.y === position.y
     ) {
       return old;
     }
-    return { ...old, id: table.name, type: "entity", position, selected, data };
+    return { ...old, id: table.name, type: "entity", position, selected, width, data };
   });
   const notes = (doc.notes ?? []).map((note): NoteNodeType => {
     const id = NOTE_PREFIX + note.id;
@@ -165,6 +168,8 @@ function buildEdges(
       child?.position,
       parent?.position,
       !!child && child.id === parent?.id,
+      child?.width,
+      parent?.width,
     );
     const sourceHandle = `${base.sourceColumn}:${childSide}`;
     const targetHandle = `${base.targetColumn}:${parentSide}`;

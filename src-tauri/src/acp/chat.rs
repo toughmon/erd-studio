@@ -249,6 +249,9 @@ fn model_json(doc: &ErdDocument) -> String {
     for r in &mut model.relationships {
         r.route = None;
     }
+    for t in &mut model.tables {
+        t.width = None;
+    }
     serde_json::to_string(&model).unwrap_or_default()
 }
 

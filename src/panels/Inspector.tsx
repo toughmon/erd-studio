@@ -21,6 +21,7 @@ import type { Table } from "../bindings/Table";
 import { Badge } from "../components/Badge";
 import { useT } from "../i18n";
 import { HEADER_COLORS, tintVar } from "../lib/tints";
+import { cardWidth } from "../model/cardSize";
 import {
   attributeMarker,
   findTable,
@@ -351,6 +352,26 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
               </button>
             );
           })}
+        </div>
+        <FieldLabel>
+          <span className="mt-2.5 block">{ti.cardWidth}</span>
+        </FieldLabel>
+        <div className="flex items-center gap-2 text-[12px]">
+          <span className="text-ink-2">
+            {table.width !== undefined ? ti.widthCustom : ti.widthAuto}
+            <span className="ml-1.5 font-mono text-ink-3">{cardWidth(document, table)}px</span>
+          </span>
+          {table.width !== undefined ? (
+            <button
+              type="button"
+              onClick={() => updateTable(table.name, { width: undefined })}
+              className="ml-auto h-6 rounded border border-line px-1.5 text-[11px] hover:bg-hover"
+            >
+              {ti.widthReset}
+            </button>
+          ) : (
+            <span className="ml-auto text-[11px] text-ink-3">{ti.widthHint}</span>
+          )}
         </div>
       </Section>
 

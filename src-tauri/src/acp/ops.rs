@@ -184,7 +184,56 @@ pub enum PlaceSide {
 }
 
 /// 카드 크기 (화면의 src/model/cardSize.ts와 맞춘다)
-const CARD_WIDTH: f64 = 260.0;
+/// 카드 폭 어림값 (화면의 autoWidth와 같은 규칙, 끌어 정한 폭이 있으면 그 값)
+fn card_width(doc: &ErdDocument, table: &Table) -> f64 {
+    if let Some(width) = table.width {
+        return width;
+    }
+    let text = |s: &str, size: f64, mono: bool| -> f64 {
+        s.chars()
+            .map(|c| {
+                let wide = matches!(c as u32, 0x1100..=0x11ff | 0x2e80..=0xa4cf | 0xac00..=0xd7a3 | 0xf900..=0xfaff | 0xff00..=0xff60);
+                if wide {
+                    size * 0.95
+                } else if mono {
+                    size * 0.6
+                } else {
+                    size * 0.56
+                }
+            })
+            .sum()
+    };
+    let logical = doc
+        .view
+        .as_ref()
+        .is_none_or(|v| v.name_mode == crate::model::NameMode::Logical);
+    let main = if logical {
+        text(
+            table.logical_name.as_deref().unwrap_or(&table.name),
+            13.0,
+            false,
+        )
+    } else {
+        text(&table.name, 12.0, true)
+    };
+    let sub = match (&table.logical_name, logical) {
+        (Some(_), true) => text(&table.name, 11.0, true) + 8.0,
+        (Some(l), false) => text(l, 11.0, false) + 8.0,
+        (None, _) => 0.0,
+    };
+    let mut width = 70.0 + main + sub;
+    for col in &table.columns {
+        let label = if logical {
+            col.logical_name.as_deref().unwrap_or(&col.name)
+        } else {
+            &col.name
+        };
+        let row =
+            46.0 + text(label, 12.0, !logical) + text(&col.data_type, 11.0, true).min(200.0) + 28.0;
+        width = width.max(row);
+    }
+    width.clamp(200.0, 480.0).round()
+}
 const CARD_HEADER: f64 = 36.0;
 const CARD_ROW: f64 = 24.0;
 /// 옆에 둘 때 띄우는 간격과 겹침을 피할 때 비키는 거리
@@ -208,7 +257,7 @@ fn overlaps_any(doc: &ErdDocument, skip: Option<&str>, b: (f64, f64, f64, f64)) 
             && doc
                 .layout
                 .get(&t.name)
-                .is_some_and(|p| hit(p.x, p.y, CARD_WIDTH, card_height(t)))
+                .is_some_and(|p| hit(p.x, p.y, card_width(doc, t), card_height(t)))
     }) || doc
         .notes
         .iter()
@@ -340,6 +389,7 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                 indexes: Vec::new(),
                 options: None,
                 color: *color,
+                width: None,
             });
             let n = columns.len();
             Ok(if english() {
@@ -761,15 +811,17 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
             })?;
             let h = card_height(&doc.tables[ti]);
             let near_h = card_height(&doc.tables[ni]);
+            let w = card_width(doc, &doc.tables[ti]);
+            let near_w = card_width(doc, &doc.tables[ni]);
             let (mut x, mut y) = match side {
-                PlaceSide::Right => (anchor.x + CARD_WIDTH + PLACE_GAP_X, anchor.y),
-                PlaceSide::Left => (anchor.x - CARD_WIDTH - PLACE_GAP_X, anchor.y),
+                PlaceSide::Right => (anchor.x + near_w + PLACE_GAP_X, anchor.y),
+                PlaceSide::Left => (anchor.x - w - PLACE_GAP_X, anchor.y),
                 PlaceSide::Below => (anchor.x, anchor.y + near_h + PLACE_GAP_Y),
                 PlaceSide::Above => (anchor.x, anchor.y - h - PLACE_GAP_Y),
             };
             // 다른 카드와 겹치면 옆 방향(좌우면 아래, 위아래면 오른쪽)으로 비킨다
             for _ in 0..200 {
-                if !overlaps_any(doc, Some(&name), (x, y, CARD_WIDTH, h)) {
+                if !overlaps_any(doc, Some(&name), (x, y, w, h)) {
                     break;
                 }
                 match side {
@@ -809,13 +861,13 @@ fn apply_unchecked(doc: &mut ErdDocument, op: &EditOp) -> Result<String, String>
                         .get(&doc.tables[ni].name)
                         .copied()
                         .unwrap_or(crate::model::Position { x: 0.0, y: 0.0 });
-                    (p.x + CARD_WIDTH + 40.0, p.y)
+                    (p.x + card_width(doc, &doc.tables[ni]) + 40.0, p.y)
                 }
                 None => {
                     let right = doc
                         .tables
                         .iter()
-                        .filter_map(|t| doc.layout.get(&t.name).map(|p| p.x + CARD_WIDTH))
+                        .filter_map(|t| doc.layout.get(&t.name).map(|p| p.x + card_width(doc, t)))
                         .fold(0.0, f64::max);
                     let top = doc
                         .layout

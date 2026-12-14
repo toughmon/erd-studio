@@ -617,6 +617,9 @@ fn check_reply(reply: &str, existing: &[ExistingTable]) -> Result<ErdDocument, P
     for relationship in &mut document.relationships {
         relationship.route = None;
     }
+    for table in &mut document.tables {
+        table.width = None;
+    }
     if document.tables.is_empty() {
         return Err(Problem::Unparsable(
             pick(
@@ -650,6 +653,7 @@ fn stub_tables(existing: &[ExistingTable], document: &ErdDocument) -> Vec<Table>
             name: e.name.clone(),
             logical_name: None,
             comment: None,
+            width: None,
             columns: e
                 .columns
                 .iter()

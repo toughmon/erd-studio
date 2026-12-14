@@ -1,5 +1,7 @@
 import {
   Handle,
+  NodeResizeControl,
+  ResizeControlVariant,
   type Node,
   type NodeProps,
   Position as HandlePosition,
@@ -14,7 +16,13 @@ import { tintVar } from "../lib/tints";
 import { attributeMarker } from "../model/barker";
 import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
-import { NODE_HEADER_HEIGHT, NODE_ROW_HEIGHT, NODE_WIDTH } from "../model/layout";
+import {
+  clampWidth,
+  MAX_CARD_WIDTH,
+  MIN_CARD_WIDTH,
+  NODE_HEADER_HEIGHT,
+  NODE_ROW_HEIGHT,
+} from "../model/cardSize";
 
 export type EntityNodeData = {
   table: Table;
@@ -94,8 +102,29 @@ export const EntityNode = memo(function EntityNode({
       className={`relative rounded-[10px] border bg-surface text-ink ${ring} ${
         connectMode ? "cursor-crosshair" : ""
       }`}
-      style={{ width: NODE_WIDTH, borderTopWidth: 3, borderTopColor: tintVar(table.color) }}
+      style={{ width: "100%", borderTopWidth: 3, borderTopColor: tintVar(table.color) }}
     >
+      {/* 오른쪽 가장자리를 끌어 폭을 바꾼다. 더블클릭하면 내용에 맞춘 폭으로 돌아간다 */}
+      <NodeResizeControl
+        position="right"
+        variant={ResizeControlVariant.Line}
+        resizeDirection="horizontal"
+        minWidth={MIN_CARD_WIDTH}
+        maxWidth={MAX_CARD_WIDTH}
+        className="erd-width-control"
+        onResizeEnd={(_, p) =>
+          useDiagramStore.getState().updateTable(table.name, { width: clampWidth(p.width) })
+        }
+      >
+        <div
+          className="erd-width-grip"
+          title={table.width !== undefined ? t.resizeCustom : t.resize}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            useDiagramStore.getState().updateTable(table.name, { width: undefined });
+          }}
+        />
+      </NodeResizeControl>
       {/* 끌어서 다른 테이블에 놓으면 관계를 만든다 (이 테이블이 부모) */}
       <Handle
         type="source"
@@ -163,13 +192,18 @@ export const EntityNode = memo(function EntityNode({
                 {marker}
               </span>
               <span
-                className={`min-w-0 flex-1 truncate ${
+                className={`max-w-[calc(100%-20px)] min-w-0 shrink-0 grow truncate ${
                   logical ? "text-[12px]" : "font-mono text-[12px]"
                 } ${col.pk ? "font-semibold" : ""}`}
+                title={logical ? (col.logicalName ?? col.name) : col.name}
               >
                 {logical ? (col.logicalName ?? col.name) : col.name}
               </span>
-              <span className="max-w-[92px] shrink-0 truncate font-mono text-[11px] text-ink-3">
+              {/* 좁히면 이름보다 타입이 먼저 줄어든다 */}
+              <span
+                className="min-w-0 shrink-[50] truncate font-mono text-[11px] text-ink-3"
+                title={col.type}
+              >
                 {col.type}
               </span>
               {isFk ? <Badge tone="fk">FK</Badge> : null}

@@ -7,41 +7,48 @@ import type { Position } from "../bindings/Position";
 import type { Table } from "../bindings/Table";
 import { anchorPoint, type End, orthogonalRoute, type Point, type Rect } from "../canvas/route";
 import { findTable, sameName } from "./barker";
-import { NODE_HEADER_HEIGHT, NODE_ROW_HEIGHT, NODE_WIDTH, nodeHeight } from "./cardSize";
+import { cardWidth, NODE_HEADER_HEIGHT, NODE_ROW_HEIGHT, NODE_WIDTH, nodeHeight } from "./cardSize";
 
 /** 컬럼 목록 위쪽 여백 (EntityNode의 py-0.5) */
 const ROWS_TOP = 2;
 
 /**
  * 자식·부모 카드의 위치로 관계선이 붙을 쪽(L/R)을 고른다.
- * 위아래로 겹쳐 있으면 둘 다 오른쪽, 아니면 서로 마주 보는 쪽
+ * 좌우로 48px 넘게 떨어져 있지 않으면(위아래로 겹치면) 둘 다 오른쪽, 아니면 서로 마주 보는 쪽
  */
 export function pickSides(
   child: Position | undefined,
   parent: Position | undefined,
   selfReference = false,
+  childWidth = NODE_WIDTH,
+  parentWidth = NODE_WIDTH,
 ): ["L" | "R", "L" | "R"] {
   if (!child || !parent || selfReference) return ["R", "R"];
-  const cx = child.x + NODE_WIDTH / 2;
-  const px = parent.x + NODE_WIDTH / 2;
-  if (Math.abs(cx - px) < NODE_WIDTH + 48) return ["R", "R"];
-  return cx < px ? ["R", "L"] : ["L", "R"];
+  const gap = Math.max(parent.x - (child.x + childWidth), child.x - (parent.x + parentWidth));
+  if (gap < 48) return ["R", "R"];
+  return child.x < parent.x ? ["R", "L"] : ["L", "R"];
 }
 
 /** 컬럼 줄의 왼쪽·오른쪽 끝 (관계선이 붙는 곳) */
-export function portPoint(table: Table, at: Position, column: string, side: "L" | "R"): Point {
+export function portPoint(
+  table: Table,
+  at: Position,
+  column: string,
+  side: "L" | "R",
+  width = NODE_WIDTH,
+): Point {
   const index = Math.max(
     0,
     table.columns.findIndex((c) => sameName(c.name, column)),
   );
   return {
-    x: side === "L" ? at.x : at.x + NODE_WIDTH,
+    x: side === "L" ? at.x : at.x + width,
     y: at.y + NODE_HEADER_HEIGHT + ROWS_TOP + index * NODE_ROW_HEIGHT + NODE_ROW_HEIGHT / 2,
   };
 }
 
-export function cardRect(table: Table, at: Position): Rect {
-  return { x: at.x, y: at.y, width: NODE_WIDTH, height: nodeHeight(table) };
+export function cardRect(table: Table, at: Position, width = NODE_WIDTH): Rect {
+  return { x: at.x, y: at.y, width, height: nodeHeight(table) };
 }
 
 export type RoutedEdge = { index: number; from: string; to: string; points: Point[] };
@@ -56,20 +63,28 @@ export function routeEdges(doc: ErdDocument): RoutedEdge[] {
     const cp = child ? layout[child.name] : undefined;
     const pp = parent ? layout[parent.name] : undefined;
     if (!child || !parent || !cp || !pp) return;
-    const [cs, ps] = pickSides(cp, pp, child === parent);
-    const cRect = cardRect(child, cp);
-    const pRect = cardRect(parent, pp);
+    const cw = cardWidth(doc, child);
+    const pw = cardWidth(doc, parent);
+    const [cs, ps] = pickSides(cp, pp, child === parent, cw, pw);
+    const cRect = cardRect(child, cp, cw);
+    const pRect = cardRect(parent, pp, pw);
     const route = rel.route;
-    const auto = (t: Table, at: Position, col: string | undefined, side: "L" | "R"): End => ({
-      p: portPoint(t, at, col ?? "", side),
+    const auto = (
+      t: Table,
+      at: Position,
+      col: string | undefined,
+      side: "L" | "R",
+      width: number,
+    ): End => ({
+      p: portPoint(t, at, col ?? "", side, width),
       side: side === "L" ? "left" : "right",
     });
     const s: End = route?.from
       ? { p: anchorPoint(cRect, route.from), side: route.from.side }
-      : auto(child, cp, rel.from.columns[0], cs);
+      : auto(child, cp, rel.from.columns[0], cs, cw);
     const t: End = route?.to
       ? { p: anchorPoint(pRect, route.to), side: route.to.side }
-      : auto(parent, pp, rel.to.columns[0], ps);
+      : auto(parent, pp, rel.to.columns[0], ps, pw);
     const { points } = orthogonalRoute(s, t, route, { s: cRect, t: pRect });
     out.push({ index, from: child.name, to: parent.name, points });
   });
@@ -163,7 +178,7 @@ export function layoutQuality(doc: ErdDocument): LayoutQuality {
   const layout = doc.layout ?? {};
   const cards = doc.tables
     .filter((t) => layout[t.name])
-    .map((t) => ({ name: t.name, rect: cardRect(t, layout[t.name]!) }));
+    .map((t) => ({ name: t.name, rect: cardRect(t, layout[t.name]!, cardWidth(doc, t)) }));
   const q: LayoutQuality = {
     crossings: 0,
     overlaps: 0,

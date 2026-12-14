@@ -472,6 +472,14 @@
               "type": "null"
             }
           ]
+        },
+        "width": {
+          "description": "캔버스 카드 폭(px). 사용자가 끌어 정한 값이며, 없으면 내용에 맞춘다",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "required": [

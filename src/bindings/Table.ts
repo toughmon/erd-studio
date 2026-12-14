@@ -20,4 +20,8 @@ options?: TableOptions,
 /**
  * 엔티티 헤더 색상 (업무 영역 구분용)
  */
-color?: HeaderColor, };
+color?: HeaderColor, 
+/**
+ * 캔버스 카드 폭(px). 사용자가 끌어 정한 값이며, 없으면 내용에 맞춘다
+ */
+width?: number, };

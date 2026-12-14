@@ -75,7 +75,8 @@ export function addTable(doc: ErdDocument, position: Position): EditResult<{ nam
   );
 }
 
-export type TablePatch = Partial<Pick<Table, "logicalName" | "comment" | "color">>;
+/** `width: undefined`는 끌어 정한 폭을 지우고 내용에 맞춘다 */
+export type TablePatch = Partial<Pick<Table, "logicalName" | "comment" | "color" | "width">>;
 
 export function updateTable(doc: ErdDocument, name: string, patch: TablePatch): ErdDocument {
   return mapTable(doc, name, (t) => compact({ ...t, ...patch }));

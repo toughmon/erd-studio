@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { Table } from "../bindings/Table";
 import { placeAgentTables } from "./agentPlacement";
-import { NODE_WIDTH, nodeHeight } from "./layout";
+import { cardWidth } from "./cardSize";
+import { nodeHeight } from "./layout";
 
 const table = (name: string, columns = ["id"]): Table => ({
   name,
@@ -19,15 +20,14 @@ const base: ErdDocument = {
 };
 
 function overlapping(doc: ErdDocument): boolean {
-  const boxes = doc.tables.map((t) => ({ ...doc.layout![t.name]!, h: nodeHeight(t) }));
+  const boxes = doc.tables.map((t) => ({
+    ...doc.layout![t.name]!,
+    w: cardWidth(doc, t),
+    h: nodeHeight(t),
+  }));
   return boxes.some((a, i) =>
     boxes.some(
-      (b, j) =>
-        i !== j &&
-        a.x < b.x + NODE_WIDTH &&
-        b.x < a.x + NODE_WIDTH &&
-        a.y < b.y + b.h &&
-        b.y < a.y + a.h,
+      (b, j) => i !== j && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h,
     ),
   );
 }
@@ -39,7 +39,7 @@ describe("placeAgentTables", () => {
 
   it("puts an unrelated new table to the right of the diagram", () => {
     const doc = placeAgentTables({ ...base, tables: [...base.tables, table("coupon")] });
-    expect(doc.layout!.coupon!.x).toBeGreaterThanOrEqual(400 + NODE_WIDTH);
+    expect(doc.layout!.coupon!.x).toBeGreaterThanOrEqual(400 + cardWidth(doc, doc.tables[1]!));
     expect(doc.layout!.member).toEqual({ x: 0, y: 0 });
     expect(overlapping(doc)).toBe(false);
   });
@@ -57,7 +57,7 @@ describe("placeAgentTables", () => {
       ],
     });
     const p = doc.layout!.coupon!;
-    expect(p.x).toBe(NODE_WIDTH + 120);
+    expect(p.x).toBe(cardWidth(doc, doc.tables[0]!) + 120);
     expect(overlapping(doc)).toBe(false);
   });
 

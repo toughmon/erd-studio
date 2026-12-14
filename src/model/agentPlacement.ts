@@ -2,7 +2,8 @@ import type { ErdDocument } from "../bindings/ErdDocument";
 import type { Position } from "../bindings/Position";
 import type { Table } from "../bindings/Table";
 import { sameName } from "./barker";
-import { autoLayout, NODE_WIDTH, nodeHeight } from "./layout";
+import { cardWidth } from "./cardSize";
+import { autoLayout, nodeHeight } from "./layout";
 
 /** 새 묶음과 기존 카드 사이 간격 */
 const GAP = 120;
@@ -66,7 +67,7 @@ export function placeAgentTables(doc: ErdDocument): ErdDocument {
 
   const occupied: Rect[] = doc.tables
     .filter((t) => layout[t.name])
-    .map((t) => ({ ...layout[t.name]!, w: NODE_WIDTH, h: nodeHeight(t) }));
+    .map((t) => ({ ...layout[t.name]!, w: cardWidth(doc, t), h: nodeHeight(t) }));
   const right = occupied.length > 0 ? Math.max(...occupied.map((r) => r.x + r.w)) + GAP : 0;
   const top = occupied.length > 0 ? Math.min(...occupied.map((r) => r.y)) : 0;
 
@@ -85,8 +86,13 @@ export function placeAgentTables(doc: ErdDocument): ErdDocument {
             ),
             layout: {},
           });
-    const rects = group.map((t) => ({ name: t.name, ...local[t.name]!, h: nodeHeight(t) }));
-    const width = Math.max(...rects.map((r) => r.x + NODE_WIDTH));
+    const rects = group.map((t) => ({
+      name: t.name,
+      ...local[t.name]!,
+      w: cardWidth(doc, t),
+      h: nodeHeight(t),
+    }));
+    const width = Math.max(...rects.map((r) => r.x + r.w));
     const height = Math.max(...rects.map((r) => r.y + r.h));
 
     // 기존 테이블과 이어진 관계가 있으면 그 테이블 옆에 둔다
@@ -96,7 +102,7 @@ export function placeAgentTables(doc: ErdDocument): ErdDocument {
       const existing = other ? doc.tables.find((t) => sameName(t.name, other)) : undefined;
       const p = existing ? layout[existing.name] : undefined;
       if (p) {
-        anchor = { x: p.x + NODE_WIDTH + GAP, y: p.y };
+        anchor = { x: p.x + cardWidth(doc, existing!) + GAP, y: p.y };
         break;
       }
     }

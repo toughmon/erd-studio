@@ -14,6 +14,9 @@ use crate::model::{ErdDocument, Table};
 pub const SUPPORTED_VERSION: u32 = 1;
 pub const MAX_TABLES: usize = 5_000;
 pub const MAX_COLUMNS_PER_TABLE: usize = 1_000;
+/// 카드 폭 범위 (화면의 src/model/cardSize.ts와 맞춘다)
+pub const MIN_CARD_WIDTH: f64 = 160.0;
+pub const MAX_CARD_WIDTH: f64 = 1200.0;
 pub const MAX_RELATIONSHIPS: usize = 50_000;
 /// 이름(테이블·컬럼·인덱스) 길이 상한 (글자 수). MySQL은 64자지만 다른 DB에서 온 이름도 받는다
 pub const MAX_NAME_CHARS: usize = 255;
@@ -251,6 +254,17 @@ fn validate_table(table: &Table, tpath: &str, issues: &mut Vec<ValidationIssue>)
         format!("{tpath}.comment"),
         issues,
     );
+    if let Some(width) = table.width
+        && !(MIN_CARD_WIDTH..=MAX_CARD_WIDTH).contains(&width)
+    {
+        issues.push(issue(
+            format!("{tpath}.width"),
+            tr!(
+                "카드 폭은 {MIN_CARD_WIDTH}~{MAX_CARD_WIDTH} 사이여야 합니다: {width}",
+                "The card width must be between {MIN_CARD_WIDTH} and {MAX_CARD_WIDTH}: {width}"
+            ),
+        ));
+    }
     if table.columns.len() > MAX_COLUMNS_PER_TABLE {
         issues.push(issue(
             format!("{tpath}.columns"),
