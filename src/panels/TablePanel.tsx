@@ -95,7 +95,7 @@ export function TablePanel() {
                 >
                   {logical ? (table.logicalName ?? table.name) : table.name}
                 </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-3">
+                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink-2">
                   {logical && table.logicalName ? table.name : ""}
                 </span>
                 <span className="shrink-0 font-mono text-[11px] text-ink-3">

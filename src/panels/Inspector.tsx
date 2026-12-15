@@ -728,14 +728,15 @@ function ColumnRow({
         onClick={onToggle}
         onPointerDown={onDragStart}
         aria-expanded={open}
-        title={ti.dragToReorder}
         className="flex w-full min-w-0 items-center gap-1.5 px-1.5 py-1.5 text-left"
       >
-        <GripVertical
-          size={12}
-          aria-hidden
-          className="-mr-1 shrink-0 cursor-grab text-ink-3 opacity-0 group-hover:opacity-100"
-        />
+        <span title={ti.dragToReorder} className="-mr-1 shrink-0 cursor-grab">
+          <GripVertical
+            size={12}
+            aria-hidden
+            className="text-ink-3 opacity-0 group-hover:opacity-100"
+          />
+        </span>
         {open ? (
           <ChevronDown size={12} className="shrink-0 text-ink-3" />
         ) : (
@@ -748,10 +749,17 @@ function ColumnRow({
         >
           {marker}
         </span>
-        <span className="min-w-0 truncate font-mono text-[12px] font-semibold">{col.name}</span>
+        {/* 논리명을 앞에, 물리명을 뒤에. 논리명이 없으면 물리명만 진하게 */}
         {col.logicalName ? (
-          <span className="min-w-0 truncate text-[11px] text-ink-3">{col.logicalName}</span>
-        ) : null}
+          <>
+            <span className="min-w-0 truncate text-[13px] font-semibold text-ink">
+              {col.logicalName}
+            </span>
+            <span className="min-w-0 truncate font-mono text-[12px] text-ink-2">{col.name}</span>
+          </>
+        ) : (
+          <span className="min-w-0 truncate font-mono text-[12px] font-semibold">{col.name}</span>
+        )}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {fkTarget ? <Badge tone="fk">FK</Badge> : null}
           <span

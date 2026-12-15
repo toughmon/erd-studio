@@ -4,13 +4,14 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { AgentPanel, useAgentDocumentReset } from "../agent/AgentPanel";
 import { useChatStore } from "../agent/chatStore";
 import { Canvas } from "../canvas/Canvas";
+import { takeCardDragged } from "../canvas/dragFlag";
 import { EntityInfoLayer } from "../canvas/EntityInfoLayer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NoticeToast } from "../components/NoticeToast";
 import { useLangSync, useT } from "../i18n";
 import { isWindowFullscreen, setUnsaved, setWindowFullscreen } from "../lib/ipc";
 import { useThemeSync } from "../lib/theme";
-import { useDiagramStore } from "../model/store";
+import { type Selection, useDiagramStore } from "../model/store";
 import { Inspector, inspectorHasContent } from "../panels/Inspector";
 import { TablePanel } from "../panels/TablePanel";
 import { AUTOSAVE_MS, autoSave, isEditableTarget, newFile, openFile, saveFile } from "./actions";
@@ -74,19 +75,30 @@ function subscribeHeld(listener: () => void) {
     window.removeEventListener("blur", onHeldUp);
   };
 }
-const onHeldDown = () => setHeld(true);
-const onHeldUp = () => setHeld(false);
+const onHeldDown = () => {
+  takeCardDragged();
+  setHeld(true);
+};
+const onHeldUp = () => {
+  // 카드를 끌어 옮기다 골라진 것이면 그 선택으로는 패널을 펼치지 않는다 (클릭해야 펼친다)
+  if (takeCardDragged()) draggedSelection = useDiagramStore.getState().selection;
+  setHeld(false);
+};
+/** 끌어 옮기면서 골라진 선택. 이 선택이 그대로인 동안은 속성 패널을 펼치지 않는다 */
+let draggedSelection: Selection = null;
 
 /**
- * 속성 패널을 펼칠지. 고른 것이 생기면 펼치되, 카드를 누른 채 끄는 중이면 놓은 뒤에 펼친다
- * (펼친 패널이 끌고 있는 카드를 덮지 않게). 한번 펼치면 고른 것이 없어질 때까지 둔다
+ * 속성 패널을 펼칠지. 고른 것이 생기면 마우스를 놓은 뒤에 펼친다.
+ * 카드를 끌어 옮기기만 했으면 펼치지 않고, 그 카드를 클릭하면 펼친다.
+ * 한번 펼치면 고른 것이 없어질 때까지 둔다
  */
 function useInspectorOpen(): boolean {
+  const selection = useDiagramStore((s) => s.selection);
   const hasContent = useDiagramStore((s) => inspectorHasContent(s.document, s.selection));
   const held = useSyncExternalStore(subscribeHeld, () => pointerHeld);
   const [open, setOpen] = useState(hasContent);
   if (!hasContent && open) setOpen(false);
-  if (hasContent && !held && !open) setOpen(true);
+  if (hasContent && !held && !open && selection !== draggedSelection) setOpen(true);
   return open && hasContent;
 }
 

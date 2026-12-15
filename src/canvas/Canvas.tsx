@@ -31,6 +31,7 @@ import {
   useDiagramStore,
 } from "../model/store";
 import { BarkerEdge, type BarkerEdgeType } from "./BarkerEdge";
+import { markCardDragged } from "./dragFlag";
 import { EntityNode, type EntityNodeType } from "./EntityNode";
 import { NoteNode, type NoteNodeType } from "./NoteNode";
 import { type Messages, useT } from "../i18n";
@@ -356,6 +357,7 @@ export function Canvas() {
         if (c.type === "select") selects.push(c);
         else if (c.type === "position" && c.dragging) {
           draggingIds.current.add(c.id);
+          markCardDragged();
         }
         // 끌기를 마쳤거나 화살표 키로 옮긴 위치 (끄는 중에는 dragging이 true)
         else if (c.type === "position" && c.dragging === false && c.position) {
@@ -508,6 +510,8 @@ export function Canvas() {
         connectionMode={ConnectionMode.Loose}
         nodesConnectable
         nodesDraggable={!connectMode && !agentBusy}
+        // 클릭할 때 손이 조금 떨려도 끌기로 치지 않는다 (끌면 속성 패널을 펼치지 않으므로)
+        nodeDragThreshold={4}
         // 빈 곳을 끌면 화면 이동, 오른쪽 버튼으로 끌거나 Shift+끌면 선택 상자
         selectionMode={SelectionMode.Partial}
         selectionKeyCode="Shift"

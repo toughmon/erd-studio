@@ -149,7 +149,7 @@ export const EntityNode = memo(function EntityNode({
             <span data-tip-name className="truncate text-[13px] font-semibold">
               {table.logicalName ?? table.name}
             </span>
-            <span className="truncate font-mono text-[11px] text-ink-3">{table.name}</span>
+            <span className="truncate font-mono text-[11px] text-ink-2">{table.name}</span>
           </>
         ) : (
           <>
@@ -157,7 +157,7 @@ export const EntityNode = memo(function EntityNode({
               {table.name}
             </span>
             {table.logicalName ? (
-              <span className="truncate text-[11px] text-ink-3">{table.logicalName}</span>
+              <span className="truncate text-[11px] text-ink-2">{table.logicalName}</span>
             ) : null}
           </>
         )}
@@ -215,7 +215,7 @@ export const EntityNode = memo(function EntityNode({
                   {logical ? (col.logicalName ?? col.name) : col.name}
                 </span>
                 {both && col.logicalName ? (
-                  <span className="ml-1.5 font-mono text-[11px] font-normal text-ink-3">
+                  <span className="ml-1.5 font-mono text-[11px] font-normal text-ink-2">
                     {col.name}
                   </span>
                 ) : null}
