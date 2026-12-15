@@ -27,7 +27,7 @@ export function TablePanel() {
     });
   };
   const [query, setQuery] = useState("");
-  const logical = nameModeOf(document) === "logical";
+  const logical = nameModeOf(document) !== "physical";
 
   const tables = useMemo(() => {
     const q = query.trim().toLowerCase();

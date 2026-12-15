@@ -92,6 +92,7 @@ export const en: Messages = {
     exportDdlTitle: "Export as MySQL DDL",
     logical: "Logical",
     physical: "Physical",
+    both: "Both",
   },
 
   fullscreen: {
@@ -148,6 +149,8 @@ export const en: Messages = {
     identifier: "Identifier",
     mandatory: "Mandatory",
     optional: "Optional",
+    noComment: "No comment",
+    defaultValue: "Default",
   },
 
   entityInfo: {

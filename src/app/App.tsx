@@ -67,8 +67,9 @@ function Editor() {
             ? "grid-cols-[minmax(0,1fr)]"
             : agentOpen
               ? // 넓은 창에서는 속성 패널과 에이전트를 나란히 둔다 (대화하면서 속성을 본다)
-                "grid-cols-[260px_minmax(0,1fr)_360px] min-[1600px]:grid-cols-[260px_minmax(0,1fr)_300px_360px]"
-              : "grid-cols-[260px_minmax(0,1fr)_320px]"
+                "grid-cols-[260px_minmax(0,1fr)_360px] min-[1600px]:grid-cols-[260px_minmax(0,1fr)_min(600px,30vw)_360px]"
+              : // 속성 패널은 640px. 창이 좁으면 캔버스 자리를 남기도록 창 폭의 42%까지만
+                "grid-cols-[260px_minmax(0,1fr)_min(640px,42vw)]"
         }`}
       >
         {fullscreen ? null : <TablePanel />}

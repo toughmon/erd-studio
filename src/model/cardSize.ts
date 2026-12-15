@@ -16,6 +16,8 @@ export const MAX_CARD_WIDTH = 1200;
 /** 내용에 맞춘 폭의 범위: 너무 좁거나 넓으면 보기 나쁘다 */
 const AUTO_MIN = 200;
 const AUTO_MAX = 480;
+/** 논리명·물리명을 함께 보일 때는 한 줄이 길어 상한을 넓힌다 */
+const AUTO_MAX_BOTH = 560;
 
 export function nodeHeight(table: Table): number {
   return NODE_HEADER_HEIGHT + Math.max(table.columns.length, 1) * NODE_ROW_HEIGHT + 4;
@@ -49,7 +51,9 @@ function fkColumnsOf(doc: ErdDocument, table: Table): Set<string> {
 
 /** 이름·타입이 잘리지 않을 만큼의 폭 (지금 이름 보기 방식 기준) */
 export function autoWidth(doc: ErdDocument, table: Table): number {
-  const logical = (doc.view?.nameMode ?? "logical") === "logical";
+  const mode = doc.view?.nameMode ?? "logical";
+  const logical = mode !== "physical";
+  const both = mode === "both";
   // 머리: 여백 20 + 아이콘 14 + 간격들 + 큰 이름 + 작은 이름 + 정보 버튼 20
   const main = logical
     ? textWidth(table.logicalName ?? table.name, 13, false, true)
@@ -66,13 +70,15 @@ export function autoWidth(doc: ErdDocument, table: Table): number {
   for (const col of table.columns) {
     const label = logical ? (col.logicalName ?? col.name) : col.name;
     const name = textWidth(label, 12, !logical, !!col.pk);
+    // 함께 보기: 논리명 옆에 물리명
+    const physical = both && col.logicalName ? 6 + textWidth(col.name, 11, true) : 0;
     // 타입은 길면(ENUM 등) 잘려도 되도록 상한을 둔다
     const type = Math.min(textWidth(col.type, 11, true), 200);
     const badges = (fks.has(col.name.toLowerCase()) ? 28 : 0) + (col.unique && !col.pk ? 28 : 0);
     // 여백 16 + 표기 14 + 간격들 + 이름 + 타입 + 배지
-    width = Math.max(width, 16 + 14 + 6 + name + 6 + type + badges + 4);
+    width = Math.max(width, 16 + 14 + 6 + name + physical + 6 + type + badges + 4);
   }
-  return Math.round(Math.min(AUTO_MAX, Math.max(AUTO_MIN, width)));
+  return Math.round(Math.min(both ? AUTO_MAX_BOTH : AUTO_MAX, Math.max(AUTO_MIN, width)));
 }
 
 const cache = new WeakMap<ErdDocument, Map<string, number>>();

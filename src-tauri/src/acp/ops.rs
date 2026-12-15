@@ -203,10 +203,12 @@ fn card_width(doc: &ErdDocument, table: &Table) -> f64 {
             })
             .sum()
     };
-    let logical = doc
+    let mode = doc
         .view
         .as_ref()
-        .is_none_or(|v| v.name_mode == crate::model::NameMode::Logical);
+        .map_or(crate::model::NameMode::Logical, |v| v.name_mode);
+    let logical = mode != crate::model::NameMode::Physical;
+    let both = mode == crate::model::NameMode::Both;
     let main = if logical {
         text(
             table.logical_name.as_deref().unwrap_or(&table.name),
@@ -228,11 +230,18 @@ fn card_width(doc: &ErdDocument, table: &Table) -> f64 {
         } else {
             &col.name
         };
-        let row =
-            46.0 + text(label, 12.0, !logical) + text(&col.data_type, 11.0, true).min(200.0) + 28.0;
+        let physical = match (&col.logical_name, both) {
+            (Some(_), true) => 6.0 + text(&col.name, 11.0, true),
+            _ => 0.0,
+        };
+        let row = 46.0
+            + text(label, 12.0, !logical)
+            + physical
+            + text(&col.data_type, 11.0, true).min(200.0)
+            + 28.0;
         width = width.max(row);
     }
-    width.clamp(200.0, 480.0).round()
+    width.clamp(200.0, if both { 560.0 } else { 480.0 }).round()
 }
 const CARD_HEADER: f64 = 36.0;
 const CARD_ROW: f64 = 24.0;

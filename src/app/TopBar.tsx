@@ -323,6 +323,7 @@ function NameModeToggle({
   const options: [NameMode, string][] = [
     ["logical", tb.logical],
     ["physical", tb.physical],
+    ["both", tb.both],
   ];
   return (
     <div className="flex items-center rounded-md border border-line bg-field p-0.5" role="group">

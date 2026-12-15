@@ -554,7 +554,10 @@ function ColumnRow({
         ) : null}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {fkTarget ? <Badge tone="fk">FK</Badge> : null}
-          <span className="max-w-[88px] truncate font-mono text-[11px] text-ink-2" title={col.type}>
+          <span
+            className="max-w-[240px] truncate font-mono text-[11px] text-ink-2"
+            title={col.type}
+          >
             {col.type}
           </span>
         </span>
@@ -898,7 +901,7 @@ function RelationshipProperties({
   const deleteRelationship = useDiagramStore((s) => s.deleteRelationship);
   const setRelationshipRoute = useDiagramStore((s) => s.setRelationshipRoute);
   const showNotice = useDiagramStore((s) => s.showNotice);
-  const logical = nameModeOf(document) === "logical";
+  const logical = nameModeOf(document) !== "physical";
   const label = (name: string) => {
     const t = findTable(document, name);
     return logical ? (t?.logicalName ?? name) : name;

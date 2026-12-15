@@ -243,10 +243,19 @@
       ]
     },
     "NameMode": {
-      "type": "string",
-      "enum": [
-        "logical",
-        "physical"
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "logical",
+            "physical"
+          ]
+        },
+        {
+          "description": "논리명과 물리명을 함께",
+          "type": "string",
+          "const": "both"
+        }
       ]
     },
     "Note": {
@@ -514,7 +523,7 @@
       "type": "object",
       "properties": {
         "nameMode": {
-          "description": "엔티티·컬럼 이름을 논리명과 물리명 중 무엇으로 보일지",
+          "description": "엔티티·컬럼 이름을 논리명, 물리명, 둘 다 중 무엇으로 보일지",
           "$ref": "#/$defs/NameMode"
         },
         "showFkColumns": {

@@ -96,6 +96,7 @@ export const ko = {
     exportDdlTitle: "MySQL DDL로 내보내기",
     logical: "논리",
     physical: "물리",
+    both: "논리+물리",
   },
 
   fullscreen: {
@@ -151,6 +152,8 @@ export const ko = {
     identifier: "식별자",
     mandatory: "필수",
     optional: "선택",
+    noComment: "코멘트 없음",
+    defaultValue: "기본값",
   },
 
   entityInfo: {

@@ -318,7 +318,7 @@ pub struct Position {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ViewSettings {
-    /// 엔티티·컬럼 이름을 논리명과 물리명 중 무엇으로 보일지
+    /// 엔티티·컬럼 이름을 논리명, 물리명, 둘 다 중 무엇으로 보일지
     pub name_mode: NameMode,
     /// 물리 보기에서 FK 컬럼을 카드에 보일지
     #[serde(default = "default_true")]
@@ -331,6 +331,8 @@ pub struct ViewSettings {
 pub enum NameMode {
     Logical,
     Physical,
+    /// 논리명과 물리명을 함께
+    Both,
 }
 
 #[cfg(test)]

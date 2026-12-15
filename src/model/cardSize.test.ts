@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { NameMode } from "../bindings/NameMode";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { Table } from "../bindings/Table";
 import { autoWidth, cardWidth, MAX_CARD_WIDTH, MIN_CARD_WIDTH } from "./cardSize";
 
-const doc = (tables: Table[], mode: "logical" | "physical" = "physical"): ErdDocument => ({
+const doc = (tables: Table[], mode: NameMode = "physical"): ErdDocument => ({
   format: "erd-schema",
   version: 1,
   dialect: "mysql",
@@ -43,6 +44,23 @@ describe("카드 폭", () => {
     };
     expect(autoWidth(doc([named], "logical"), named)).toBeGreaterThan(
       autoWidth(doc([named], "physical"), named),
+    );
+  });
+
+  it("논리+물리 보기에서는 논리명 옆 물리명만큼 넓어진다", () => {
+    const named: Table = {
+      ...short,
+      columns: [
+        {
+          name: "member_identification_number",
+          logicalName: "회원 식별 번호",
+          type: "BIGINT UNSIGNED",
+          nullable: false,
+        },
+      ],
+    };
+    expect(autoWidth(doc([named], "both"), named)).toBeGreaterThan(
+      autoWidth(doc([named], "logical"), named),
     );
   });
 

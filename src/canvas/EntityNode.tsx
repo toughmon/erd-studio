@@ -23,6 +23,7 @@ import {
   NODE_HEADER_HEIGHT,
   NODE_ROW_HEIGHT,
 } from "../model/cardSize";
+import { HoverTip, useHoverTip } from "./HoverTip";
 
 export type EntityNodeData = {
   table: Table;
@@ -88,7 +89,9 @@ export const EntityNode = memo(function EntityNode({
   useEffect(() => {
     updateNodeInternals(id);
   }, [id, columnKey, updateNodeInternals]);
-  const logical = nameMode === "logical";
+  const logical = nameMode !== "physical";
+  const both = nameMode === "both";
+  const tip = useHoverTip();
   const ring = pending
     ? "border-pk ring-2 ring-pk"
     : selected
@@ -138,6 +141,7 @@ export const EntityNode = memo(function EntityNode({
       <div
         className="flex items-center gap-2 overflow-hidden rounded-t-[8px] border-b border-line px-2.5"
         style={{ height: NODE_HEADER_HEIGHT - 3 }}
+        {...tip.bind({ kind: "table" })}
       >
         <Table2 size={14} className="shrink-0 text-ink-2" aria-hidden />
         {logical ? (
@@ -175,6 +179,7 @@ export const EntityNode = memo(function EntityNode({
               key={col.name}
               className="relative flex items-center gap-1.5 px-2 hover:bg-hover"
               style={{ height: NODE_ROW_HEIGHT }}
+              {...tip.bind({ kind: "column", name: col.name })}
             >
               <Handle
                 type="source"
@@ -195,15 +200,25 @@ export const EntityNode = memo(function EntityNode({
                 className={`max-w-[calc(100%-20px)] min-w-0 shrink-0 grow truncate ${
                   logical ? "text-[12px]" : "font-mono text-[12px]"
                 } ${col.pk ? "font-semibold" : ""}`}
-                title={logical ? (col.logicalName ?? col.name) : col.name}
               >
-                {logical ? (col.logicalName ?? col.name) : col.name}
+                {/* 코멘트가 있는 컬럼은 점선 밑줄: 마우스를 올리면 툴팁으로 보인다 */}
+                <span
+                  className={
+                    col.comment?.trim()
+                      ? "underline decoration-ink-3 decoration-dotted underline-offset-[3px]"
+                      : ""
+                  }
+                >
+                  {logical ? (col.logicalName ?? col.name) : col.name}
+                </span>
+                {both && col.logicalName ? (
+                  <span className="ml-1.5 font-mono text-[11px] font-normal text-ink-3">
+                    {col.name}
+                  </span>
+                ) : null}
               </span>
               {/* 좁히면 이름보다 타입이 먼저 줄어든다 */}
-              <span
-                className="min-w-0 shrink-[50] truncate font-mono text-[11px] text-ink-3"
-                title={col.type}
-              >
+              <span className="min-w-0 shrink-[50] truncate font-mono text-[11px] text-ink-3">
                 {col.type}
               </span>
               {isFk ? <Badge tone="fk">FK</Badge> : null}
@@ -219,6 +234,7 @@ export const EntityNode = memo(function EntityNode({
           );
         })}
       </div>
+      <HoverTip anchor={tip.anchor} table={table} />
     </div>
   );
 });

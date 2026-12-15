@@ -9,7 +9,7 @@ import { attributeMarker, findTable, foreignKeyTargets, sameName } from "../mode
 import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
 
-const WIDTH = 680;
+const WIDTH = 780;
 const GAP = 8;
 const MARGIN = 12;
 const MARKER_CLASS = { "#": "text-pk", "*": "text-ink-2", o: "text-ink-3" } as const;
@@ -114,12 +114,12 @@ function Header({
       <Table2 size={16} className="mt-1 shrink-0 text-ink-2" aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline gap-2">
-          <h2 className="truncate text-[15px] font-semibold">{table.logicalName ?? table.name}</h2>
-          <span className="truncate font-mono text-[12px] text-ink-3 select-text">
+          <h2 className="truncate text-[17px] font-semibold">{table.logicalName ?? table.name}</h2>
+          <span className="truncate font-mono text-[14px] text-ink-3 select-text">
             {table.name}
           </span>
         </div>
-        <p className="mt-0.5 text-[11px] text-ink-3">
+        <p className="mt-0.5 text-[13px] text-ink-3">
           {t.entityInfo.summary(table.columns.length)}
           {options.length > 0 ? ` · ${options.join(" · ")}` : ""}
         </p>
@@ -127,7 +127,7 @@ function Header({
       <button
         type="button"
         onClick={onEdit}
-        className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-[12px] text-ink-2 hover:bg-hover hover:text-ink"
+        className="flex h-7 shrink-0 items-center gap-1 rounded-md border border-line px-2 text-[14px] text-ink-2 hover:bg-hover hover:text-ink"
         title={t.entityInfo.editTitle}
       >
         <Pencil size={12} aria-hidden />
@@ -149,7 +149,7 @@ function Header({
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="border-b border-line px-4 py-3 last:border-b-0">
-      <h3 className="mb-2 text-[11px] font-semibold tracking-wide text-ink-3">{title}</h3>
+      <h3 className="mb-2 text-[13px] font-semibold tracking-wide text-ink-3">{title}</h3>
       {children}
     </section>
   );
@@ -160,9 +160,9 @@ function Comment({ text }: { text?: string }) {
   return (
     <Section title={t.comment}>
       {text?.trim() ? (
-        <p className="text-[13px] leading-5 whitespace-pre-wrap select-text">{text}</p>
+        <p className="text-[15px] leading-5 whitespace-pre-wrap select-text">{text}</p>
       ) : (
-        <p className="text-[12px] text-ink-3">{t.noComment}</p>
+        <p className="text-[14px] text-ink-3">{t.noComment}</p>
       )}
     </Section>
   );
@@ -174,9 +174,9 @@ function Columns({ document, table }: { document: ErdDocument; table: Table }) {
   return (
     <Section title={t.columns(table.columns.length)}>
       {table.columns.length === 0 ? (
-        <p className="text-[12px] text-ink-3">{t.noColumns}</p>
+        <p className="text-[14px] text-ink-3">{t.noColumns}</p>
       ) : (
-        <table className="w-full table-fixed border-collapse text-[12px]">
+        <table className="w-full table-fixed border-collapse text-[14px]">
           <colgroup>
             <col className="w-5" />
             <col className="w-[30%]" />
@@ -185,7 +185,7 @@ function Columns({ document, table }: { document: ErdDocument; table: Table }) {
             <col />
           </colgroup>
           <thead>
-            <tr className="text-left text-[11px] text-ink-3">
+            <tr className="text-left text-[13px] text-ink-3">
               <th className="pb-1.5 font-medium" aria-label={t.marker} />
               <th className="pb-1.5 font-medium">{t.name}</th>
               <th className="pb-1.5 font-medium">{t.typeDefault}</th>
@@ -214,10 +214,10 @@ function ColumnRow({ column, fkTarget }: { column: Column; fkTarget?: string }) 
           {column.logicalName ?? column.name}
         </div>
         {column.logicalName ? (
-          <div className="truncate font-mono text-[11px] text-ink-3 select-text">{column.name}</div>
+          <div className="truncate font-mono text-[13px] text-ink-3 select-text">{column.name}</div>
         ) : null}
       </td>
-      <td className="py-1.5 pr-2 font-mono text-[11px]">
+      <td className="py-1.5 pr-2 font-mono text-[13px]">
         <div className="break-all text-ink-2 select-text">{column.type}</div>
         {column.default ? (
           <div className="break-all text-ink-3 select-text">= {column.default}</div>
@@ -232,7 +232,7 @@ function ColumnRow({ column, fkTarget }: { column: Column; fkTarget?: string }) 
           <Badge tone="neutral">{column.pk || column.nullable === false ? "NN" : "NULL"}</Badge>
         </div>
         {fkTarget ? (
-          <div className="mt-0.5 truncate font-mono text-[10px] text-ink-3" title={fkTarget}>
+          <div className="mt-0.5 truncate font-mono text-[12px] text-ink-3" title={fkTarget}>
             → {fkTarget}
           </div>
         ) : null}
@@ -257,13 +257,13 @@ function Relations({ document, table }: { document: ErdDocument; table: Table })
   };
   return (
     <Section title={t.relationships}>
-      <ul className="space-y-1 text-[12px]">
+      <ul className="space-y-1 text-[14px]">
         {parents.map((r, i) => (
           <li key={`p${i}`} className="flex gap-2">
-            <span className="w-16 shrink-0 text-ink-3">{t.references}</span>
+            <span className="w-20 shrink-0 text-ink-3">{t.references}</span>
             <span className="min-w-0">
               {label(r.to.table)}
-              <span className="ml-1.5 font-mono text-[11px] text-ink-3">
+              <span className="ml-1.5 font-mono text-[13px] text-ink-3">
                 {r.from.columns.join(", ")} → {r.to.columns.join(", ")}
                 {r.identifying ? t.identifying : ""}
               </span>
@@ -272,10 +272,10 @@ function Relations({ document, table }: { document: ErdDocument; table: Table })
         ))}
         {children.map((r, i) => (
           <li key={`c${i}`} className="flex gap-2">
-            <span className="w-16 shrink-0 text-ink-3">{t.referencedBy}</span>
+            <span className="w-20 shrink-0 text-ink-3">{t.referencedBy}</span>
             <span className="min-w-0">
               {label(r.from.table)}
-              <span className="ml-1.5 font-mono text-[11px] text-ink-3">
+              <span className="ml-1.5 font-mono text-[13px] text-ink-3">
                 {r.from.columns.join(", ")}
                 {r.identifying ? t.identifying : ""}
               </span>
@@ -292,7 +292,7 @@ function Indexes({ table }: { table: Table }) {
   if (!table.indexes?.length) return null;
   return (
     <Section title={t.indexes}>
-      <ul className="space-y-1 font-mono text-[11px] text-ink-2">
+      <ul className="space-y-1 font-mono text-[13px] text-ink-2">
         {table.indexes.map((ix) => (
           <li key={ix.name}>
             {ix.unique ? "UNIQUE " : ""}

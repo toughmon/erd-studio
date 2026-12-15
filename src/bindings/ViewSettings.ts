@@ -3,7 +3,7 @@ import type { NameMode } from "./NameMode";
 
 export type ViewSettings = { 
 /**
- * 엔티티·컬럼 이름을 논리명과 물리명 중 무엇으로 보일지
+ * 엔티티·컬럼 이름을 논리명, 물리명, 둘 다 중 무엇으로 보일지
  */
 nameMode: NameMode, 
 /**
