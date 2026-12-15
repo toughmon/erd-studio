@@ -30,6 +30,8 @@ export type EntityNodeData = {
   nameMode: NameMode;
   /** FK 컬럼 이름(소문자) 집합 */
   fkColumns: Set<string>;
+  /** 고른 관계선이 잇는 컬럼 이름(소문자) 집합. 이 줄에 색을 입힌다 */
+  linkedColumns: Set<string>;
   /** 관계 도구가 켜져 있는지 */
   connectMode: boolean;
   /** 관계 도구에서 부모로 고른 테이블인지 */
@@ -80,7 +82,7 @@ export const EntityNode = memo(function EntityNode({
   selected,
 }: NodeProps<EntityNodeType>) {
   const t = useT().entity;
-  const { table, nameMode, fkColumns, connectMode, pending } = data;
+  const { table, nameMode, fkColumns, linkedColumns, connectMode, pending } = data;
 
   // 컬럼 이름이 바뀌면 관계선이 붙는 점(핸들)의 위치를 다시 잰다.
   // 이름만 바뀌면 카드 크기가 그대로라 React Flow가 스스로 다시 재지 않는다.
@@ -176,10 +178,16 @@ export const EntityNode = memo(function EntityNode({
         {table.columns.map((col) => {
           const marker = attributeMarker(col);
           const isFk = fkColumns.has(col.name.toLowerCase());
+          // 고른 관계선이 잇는 컬럼: 줄 바탕은 옅은 노랑, 왼쪽 막대는 진한 노랑
+          const linked = linkedColumns.has(col.name.toLowerCase());
           return (
             <div
               key={col.name}
-              className="relative flex items-center gap-1.5 px-2 hover:bg-hover"
+              className={`relative flex items-center gap-1.5 px-2 ${
+                linked
+                  ? "bg-[var(--link-row)] font-semibold text-ink shadow-[inset_4px_0_0_var(--link-bar)]"
+                  : "hover:bg-hover"
+              }`}
               style={{ height: NODE_ROW_HEIGHT }}
               {...tip.bind({ kind: "column", name: col.name })}
             >

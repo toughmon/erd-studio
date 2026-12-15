@@ -31,7 +31,7 @@ import {
   useDiagramStore,
 } from "../model/store";
 import { BarkerEdge, type BarkerEdgeType } from "./BarkerEdge";
-import { markCardDragged } from "./dragFlag";
+import { cardDragged, markCardDragged } from "./dragFlag";
 import { EntityNode, type EntityNodeType } from "./EntityNode";
 import { NoteNode, type NoteNodeType } from "./NoteNode";
 import { type Messages, useT } from "../i18n";
@@ -74,6 +74,21 @@ function foreignKeysByTable(doc: ErdDocument): Map<string, Set<string>> {
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
 
+/** 고른 관계선이 잇는 컬럼: 테이블(소문자) → 컬럼(소문자) 집합. 관계선을 고르지 않았으면 비어 있다 */
+function linkedColumnsByTable(doc: ErdDocument, selection: Selection): Map<string, Set<string>> {
+  const map = new Map<string, Set<string>>();
+  if (selection?.kind !== "relationship") return map;
+  const rel = doc.relationships[selection.index];
+  if (!rel) return map;
+  for (const end of [rel.from, rel.to]) {
+    const key = end.table.toLowerCase();
+    const set = map.get(key) ?? new Set<string>();
+    for (const col of end.columns) set.add(col.toLowerCase());
+    map.set(key, set);
+  }
+  return map;
+}
+
 function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false;
   for (const v of a) if (!b.has(v)) return false;
@@ -91,11 +106,13 @@ function buildNodes(
 ): CanvasNode[] {
   const prevById = new Map(prev.map((n) => [n.id, n]));
   const fks = foreignKeysByTable(doc);
+  const linked = linkedColumnsByTable(doc, selection);
   const picked = selectedItems(selection);
   const tables = doc.tables.map((table): EntityNodeType => {
     const prevNode = prevById.get(table.name);
     const old = prevNode?.type === "entity" ? prevNode : undefined;
     const fkColumns = (fks.get(table.name.toLowerCase()) ?? EMPTY_SET) as Set<string>;
+    const linkedColumns = (linked.get(table.name.toLowerCase()) ?? EMPTY_SET) as Set<string>;
     const pending = pendingParent === table.name;
     const width = cardWidth(doc, table);
     const data =
@@ -104,9 +121,10 @@ function buildNodes(
       old.data.nameMode === nameMode &&
       old.data.connectMode === connectMode &&
       old.data.pending === pending &&
-      sameSet(old.data.fkColumns, fkColumns)
+      sameSet(old.data.fkColumns, fkColumns) &&
+      sameSet(old.data.linkedColumns, linkedColumns)
         ? old.data
-        : { table, nameMode, fkColumns, connectMode, pending };
+        : { table, nameMode, fkColumns, linkedColumns, connectMode, pending };
     const position = doc.layout?.[table.name] ?? old?.position ?? { x: 0, y: 0 };
     const selected = picked.tables.includes(table.name);
     if (
@@ -489,6 +507,8 @@ export function Canvas() {
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
         onNodeClick={(event, node) => {
+          // 끌기를 마친 뒤 따라오는 클릭(WebKit)은 무시한다. 다시 고르면 속성 패널이 펼쳐지므로
+          if (cardDragged()) return;
           // 관계 도구에서는 테이블만 고른다
           if (connectMode) {
             if (node.type === "entity") pickForRelationship(node.id);

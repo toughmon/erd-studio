@@ -378,6 +378,41 @@ const fieldClass =
   "w-full rounded-md border border-line bg-field px-2 text-[12px] outline-none focus:border-focus";
 const inputClass = `h-[26px] ${fieldClass}`;
 
+/**
+ * 컬럼 코멘트 입력. 패널 폭 전체를 쓰고 글이 길면 줄을 바꿔 높이가 늘어난다(최대 8줄, 넘으면 스크롤).
+ * DB COMMENT는 한 줄이라 Enter로 줄을 넣지 않는다.
+ */
+function CommentField({
+  value,
+  onChange,
+  label,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  label: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      className={`${fieldClass} block max-h-[170px] min-h-[26px] resize-none overflow-y-auto bg-surface py-1 leading-5`}
+      value={value}
+      onChange={(e) => onChange(e.target.value.replace(/\r?\n/g, " "))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.preventDefault();
+      }}
+      aria-label={label}
+    />
+  );
+}
+
 /** 입력을 마칠 때(Enter·포커스 이동) 반영하는 칸. 실패하면 원래 값으로 돌린다 */
 function CommitInput({
   value,
@@ -826,28 +861,25 @@ function ColumnRow({
               onClick={() => patch({ autoIncrement: !col.autoIncrement })}
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
-            <label>
-              <FieldLabel>{ti.defaultValue}</FieldLabel>
-              <input
-                className={`${inputClass} bg-surface font-mono`}
-                value={col.default ?? ""}
-                onChange={(e) => patch({ default: e.target.value })}
-                placeholder={ti.none}
-                spellCheck={false}
-                aria-label={ti.defaultValue}
-              />
-            </label>
-            <label>
-              <FieldLabel>{ti.columnCommentLabel}</FieldLabel>
-              <input
-                className={`${inputClass} bg-surface`}
-                value={col.comment ?? ""}
-                onChange={(e) => patch({ comment: e.target.value })}
-                aria-label={ti.columnComment}
-              />
-            </label>
-          </div>
+          <label className="block">
+            <FieldLabel>{ti.defaultValue}</FieldLabel>
+            <input
+              className={`${inputClass} bg-surface font-mono`}
+              value={col.default ?? ""}
+              onChange={(e) => patch({ default: e.target.value })}
+              placeholder={ti.none}
+              spellCheck={false}
+              aria-label={ti.defaultValue}
+            />
+          </label>
+          <label className="block">
+            <FieldLabel>{ti.columnCommentLabel}</FieldLabel>
+            <CommentField
+              value={col.comment ?? ""}
+              onChange={(comment) => patch({ comment })}
+              label={ti.columnComment}
+            />
+          </label>
           {fkTarget ? <p className="font-mono text-[11px] text-ink-3">FK → {fkTarget}</p> : null}
           <div className="flex items-center gap-1 pt-0.5">
             <SmallButton

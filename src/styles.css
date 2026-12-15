@@ -39,6 +39,9 @@
   --edge: #5f6b7d;
   --edge-active: #4f46e5;
   --edge-related: #0d9488;
+  /* 고른 관계선이 잇는 컬럼 줄: 밝은 노랑을 20%만 깐다 */
+  --link-row: rgba(253, 224, 71, 0.2);
+  --link-bar: #ca8a04;
   --crow-rim: transparent;
   --note-bg: #fbf1c4;
   --note-line: #e6d488;
@@ -87,6 +90,8 @@
   --edge: #64748b;
   --edge-active: #818cf8;
   --edge-related: #2dd4bf;
+  --link-row: rgba(253, 224, 71, 0.2);
+  --link-bar: #fde047;
   --crow-rim: #4b587a;
   --note-bg: #39331f;
   --note-line: #5a5030;
