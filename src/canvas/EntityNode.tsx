@@ -146,14 +146,16 @@ export const EntityNode = memo(function EntityNode({
         <Table2 size={14} className="shrink-0 text-ink-2" aria-hidden />
         {logical ? (
           <>
-            <span className="truncate text-[13px] font-semibold">
+            <span data-tip-name className="truncate text-[13px] font-semibold">
               {table.logicalName ?? table.name}
             </span>
             <span className="truncate font-mono text-[11px] text-ink-3">{table.name}</span>
           </>
         ) : (
           <>
-            <span className="truncate font-mono text-[12px] font-semibold">{table.name}</span>
+            <span data-tip-name className="truncate font-mono text-[12px] font-semibold">
+              {table.name}
+            </span>
             {table.logicalName ? (
               <span className="truncate text-[11px] text-ink-3">{table.logicalName}</span>
             ) : null}
@@ -203,6 +205,7 @@ export const EntityNode = memo(function EntityNode({
               >
                 {/* 코멘트가 있는 컬럼은 점선 밑줄: 마우스를 올리면 툴팁으로 보인다 */}
                 <span
+                  data-tip-name
                   className={
                     col.comment?.trim()
                       ? "underline decoration-ink-3 decoration-dotted underline-offset-[3px]"
