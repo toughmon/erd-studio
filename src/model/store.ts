@@ -172,7 +172,8 @@ type DiagramState = {
   addColumn: (table: string) => number | null;
   /** 실패하면 이유를 돌려준다. key가 같으면 되돌리기 기록을 묶는다 */
   updateColumn: (table: string, index: number, patch: edit.ColumnPatch) => string | null;
-  moveColumn: (table: string, index: number, delta: -1 | 1) => number | null;
+  /** 컬럼을 `to`번째로 옮긴다. 옮긴 자리를 돌려준다 */
+  moveColumn: (table: string, index: number, to: number) => number | null;
   deleteColumn: (table: string, index: number) => void;
   addIndex: (table: string) => number | null;
   /** 실패하면 이유를 돌려준다 */
@@ -624,9 +625,9 @@ export const useDiagramStore = create<DiagramState>()((set, get) => {
       return null;
     },
 
-    moveColumn: (table, index, delta) => {
+    moveColumn: (table, index, to) => {
       if (agentBusy()) return null;
-      const r = edit.moveColumn(get().document, table, index, delta);
+      const r = edit.moveColumn(get().document, table, index, to);
       if (!r.ok) return null;
       commit(r.doc);
       return r.index;

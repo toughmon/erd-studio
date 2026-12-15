@@ -5,13 +5,15 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  CircleHelp,
   Copy,
   GitFork,
+  GripVertical,
   Plus,
   Table2,
   Trash2,
 } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Column } from "../bindings/Column";
 import type { ErdDocument } from "../bindings/ErdDocument";
 import type { Note } from "../bindings/Note";
@@ -31,13 +33,29 @@ import {
 } from "../model/barker";
 import { useChatStore } from "../agent/chatStore";
 import type { RelationshipPatch } from "../model/edit";
-import { nameModeOf, useDiagramStore } from "../model/store";
+import { nameModeOf, type Selection, useDiagramStore } from "../model/store";
 
-/** 오른쪽 패널: 선택한 테이블 또는 관계의 속성 */
-export function Inspector() {
+/** 속성 패널에 보일 것이 있는지 (없으면 패널을 접는다) */
+export function inspectorHasContent(document: ErdDocument, selection: Selection): boolean {
+  if (!selection) return false;
+  switch (selection.kind) {
+    case "table":
+      return document.tables.some((t) => t.name === selection.name);
+    case "relationship":
+      return !!document.relationships[selection.index];
+    case "note":
+      return !!document.notes?.some((n) => n.id === selection.id);
+    case "group":
+      return true;
+  }
+}
+
+/** 오른쪽 패널: 선택한 테이블 또는 관계의 속성. 접혀 있으면 아이콘 줄만 */
+export function Inspector({ collapsed = false }: { collapsed?: boolean }) {
   const t = useT();
   const document = useDiagramStore((s) => s.document);
   const selection = useDiagramStore((s) => s.selection);
+  if (collapsed) return <InspectorRail />;
 
   const table =
     selection?.kind === "table"
@@ -81,26 +99,160 @@ export function Inspector() {
           <NoteProperties key={note.id} note={note} />
         ) : selection?.kind === "group" ? (
           <GroupProperties tables={selection.tables} notes={selection.notes} />
-        ) : (
-          <EmptyHelp />
-        )}
+        ) : null}
       </div>
     </aside>
   );
 }
 
-function EmptyHelp() {
+/** 끌기로 볼 거리: 이만큼 움직여야 끌기로 본다 (그보다 적으면 클릭) */
+const DRAG_THRESHOLD = 4;
+
+/**
+ * 목록 줄을 끌어 순서 바꾸기. HTML 기본 드래그는 데스크톱 창의 파일 끌어다 놓기와 부딪히므로
+ * 포인터 이벤트로 직접 처리한다. 줄은 `data-drag-row`로 찾는다
+ */
+function useRowDrag(
+  listRef: React.RefObject<HTMLElement | null>,
+  onDrop: (from: number, to: number) => void,
+) {
+  const [state, setState] = useState<{ from: number; insert: number } | null>(null);
+  const suppressClick = useRef(false);
+
+  const insertAt = (y: number) => {
+    const rows = [...(listRef.current?.querySelectorAll<HTMLElement>("[data-drag-row]") ?? [])];
+    const i = rows.findIndex((row) => {
+      const r = row.getBoundingClientRect();
+      return y < r.top + r.height / 2;
+    });
+    return i === -1 ? rows.length : i;
+  };
+
+  const begin = (from: number) => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    const startY = e.clientY;
+    let active = false;
+    const cleanup = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("keydown", key, true);
+      document.body.style.cursor = "";
+    };
+    const move = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.abs(ev.clientY - startY) < DRAG_THRESHOLD) return;
+        active = true;
+        document.body.style.cursor = "grabbing";
+      }
+      setState({ from, insert: insertAt(ev.clientY) });
+    };
+    const up = (ev: PointerEvent) => {
+      cleanup();
+      if (!active) return;
+      // 끌기를 마친 자리에서 바로 이어지는 클릭만 무시한다 (버튼 밖에서 놓으면 클릭이 없다)
+      suppressClick.current = true;
+      window.setTimeout(() => (suppressClick.current = false), 0);
+      setState(null);
+      const insert = insertAt(ev.clientY);
+      const to = insert > from ? insert - 1 : insert;
+      if (to !== from) onDrop(from, to);
+    };
+    const key = (ev: KeyboardEvent) => {
+      if (ev.key !== "Escape") return;
+      ev.stopPropagation();
+      cleanup();
+      if (active) suppressClick.current = true;
+      setState(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("keydown", key, true);
+  };
+
+  /** 끌고 난 직후의 클릭(펼치기)은 무시한다 */
+  const consumeClick = () => {
+    if (!suppressClick.current) return false;
+    suppressClick.current = false;
+    return true;
+  };
+
+  return { state, begin, consumeClick };
+}
+
+/** 아무것도 고르지 않았을 때: 캔버스를 가리지 않도록 아이콘 줄만 둔다 */
+function InspectorRail() {
   const t = useT().inspector;
   return (
-    <div className="space-y-3 px-1 py-4 text-[12px] text-ink-3">
-      <p className="text-center">{t.emptyTitle}</p>
-      <ul className="space-y-1.5 rounded-lg border border-line p-3 leading-5">
-        {t.help.map(([what, how]) => (
-          <li key={what}>
-            <b className="text-ink-2">{what}</b> — {how}
-          </li>
-        ))}
-      </ul>
+    <aside
+      className="flex min-h-0 min-w-0 flex-col items-center gap-1 border-l border-line bg-surface py-2"
+      title={t.emptyTitle}
+    >
+      <button
+        type="button"
+        onClick={() => useChatStore.getState().setOpen(true)}
+        title={t.agentTitle}
+        aria-label={t.agent}
+        className="flex size-8 items-center justify-center rounded-md text-accent hover:bg-hover"
+      >
+        <Bot size={16} aria-hidden />
+      </button>
+      <HelpButton />
+    </aside>
+  );
+}
+
+/** 사용법: 누르면 왼쪽으로 작은 창이 열린다 */
+function HelpButton() {
+  const t = useT().inspector;
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        title={t.helpTitle}
+        aria-label={t.helpTitle}
+        aria-expanded={open}
+        className={`flex size-8 items-center justify-center rounded-md hover:bg-hover hover:text-ink ${
+          open ? "bg-accent-soft text-accent" : "text-ink-3"
+        }`}
+      >
+        <CircleHelp size={16} aria-hidden />
+      </button>
+      {open ? (
+        <div
+          role="dialog"
+          aria-label={t.helpTitle}
+          className="absolute top-0 right-full z-30 mr-2 w-[440px] rounded-xl border border-line bg-surface p-4 text-[13px] text-ink-3 shadow-modal"
+        >
+          <p className="mb-2 text-ink-2">{t.emptyTitle}</p>
+          <ul className="space-y-1.5 leading-5">
+            {t.help.map(([what, how]) => (
+              <li key={what}>
+                <b className="text-ink-2">{what}</b> — {how}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -297,6 +449,20 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
   const [focusNew, setFocusNew] = useState(false);
   const [openIndex, setOpenIndex] = useState<number | null>(null);
   const addIndex = useDiagramStore((s) => s.addIndex);
+  const moveColumn = useDiagramStore((s) => s.moveColumn);
+  const listRef = useRef<HTMLUListElement>(null);
+
+  /** 컬럼을 옮긴 뒤 펼쳐 둔 컬럼이 같은 컬럼을 가리키게 한다 */
+  const followMove = (from: number, to: number) => {
+    if (open === null) return;
+    if (open === from) setOpen(to);
+    else if (from < open && to >= open) setOpen(open - 1);
+    else if (from > open && to <= open) setOpen(open + 1);
+  };
+  const drag = useRowDrag(listRef, (from, to) => {
+    const moved = moveColumn(table.name, from, to);
+    if (moved !== null) followMove(from, moved);
+  });
 
   const add = () => {
     const index = addColumn(table.name);
@@ -391,7 +557,7 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
         {table.columns.length === 0 ? (
           <p className="text-[12px] text-ink-3">{ti.noColumns}</p>
         ) : null}
-        <ul className="-mx-1 space-y-0.5">
+        <ul ref={listRef} className={`-mx-1 space-y-0.5 ${drag.state ? "select-none" : ""}`}>
           {table.columns.map((col, i) => (
             <ColumnRow
               key={`${i}:${table.columns.length}`}
@@ -402,13 +568,24 @@ function TableProperties({ table, document }: { table: Table; document: ErdDocum
               open={open === i}
               autoFocus={focusNew && open === i}
               onToggle={() => {
+                if (drag.consumeClick()) return;
                 setFocusNew(false);
                 setOpen(open === i ? null : i);
               }}
-              onMoved={(to) => setOpen(to)}
+              onMoved={(to) => followMove(i, to)}
               onDeleted={() => setOpen(null)}
+              onDragStart={drag.begin(i)}
+              dragging={drag.state?.from === i}
+              dropBefore={
+                drag.state?.insert === i && drag.state.from !== i && drag.state.from !== i - 1
+              }
             />
           ))}
+          {drag.state &&
+          drag.state.insert === table.columns.length &&
+          drag.state.from !== table.columns.length - 1 ? (
+            <li aria-hidden className="mx-1 h-0.5 rounded bg-accent" />
+          ) : null}
         </ul>
         <datalist id="mysql-types">
           {MYSQL_TYPES.map((t) => (
@@ -505,6 +682,9 @@ function ColumnRow({
   onToggle,
   onMoved,
   onDeleted,
+  onDragStart,
+  dragging,
+  dropBefore,
 }: {
   table: Table;
   column: Column;
@@ -515,6 +695,11 @@ function ColumnRow({
   onToggle: () => void;
   onMoved: (to: number) => void;
   onDeleted: () => void;
+  onDragStart: (e: React.PointerEvent) => void;
+  /** 끌고 있는 컬럼인지 */
+  dragging: boolean;
+  /** 이 컬럼 앞에 놓일 자리인지 (자리 표시 선) */
+  dropBefore: boolean;
 }) {
   const ti = useT().inspector;
   const updateColumn = useDiagramStore((s) => s.updateColumn);
@@ -529,13 +714,28 @@ function ColumnRow({
   };
 
   return (
-    <li className={`rounded-md ${open ? "bg-field ring-1 ring-line" : "hover:bg-hover"}`}>
+    <li
+      data-drag-row
+      className={`group relative rounded-md ${open ? "bg-field ring-1 ring-line" : "hover:bg-hover"} ${
+        dragging ? "opacity-40" : ""
+      }`}
+    >
+      {dropBefore ? (
+        <span aria-hidden className="absolute -top-[2px] right-1 left-1 h-0.5 rounded bg-accent" />
+      ) : null}
       <button
         type="button"
         onClick={onToggle}
+        onPointerDown={onDragStart}
         aria-expanded={open}
+        title={ti.dragToReorder}
         className="flex w-full min-w-0 items-center gap-1.5 px-1.5 py-1.5 text-left"
       >
+        <GripVertical
+          size={12}
+          aria-hidden
+          className="-mr-1 shrink-0 cursor-grab text-ink-3 opacity-0 group-hover:opacity-100"
+        />
         {open ? (
           <ChevronDown size={12} className="shrink-0 text-ink-3" />
         ) : (
@@ -647,7 +847,7 @@ function ColumnRow({
               icon={<ArrowUp size={13} />}
               disabled={index === 0}
               onClick={() => {
-                const to = moveColumn(table.name, index, -1);
+                const to = moveColumn(table.name, index, index - 1);
                 if (to !== null) onMoved(to);
               }}
             />
@@ -656,7 +856,7 @@ function ColumnRow({
               icon={<ArrowDown size={13} />}
               disabled={index === table.columns.length - 1}
               onClick={() => {
-                const to = moveColumn(table.name, index, 1);
+                const to = moveColumn(table.name, index, index + 1);
                 if (to !== null) onMoved(to);
               }}
             />

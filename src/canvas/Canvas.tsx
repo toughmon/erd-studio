@@ -207,7 +207,8 @@ export function Canvas() {
   const connect = useDiagramStore((s) => s.connect);
   const showNotice = useDiagramStore((s) => s.showNotice);
   const fitRequest = useDiagramStore((s) => s.fitRequest);
-  const { fitView, getIntersectingNodes, screenToFlowPosition } = useReactFlow();
+  const { fitView, getIntersectingNodes, screenToFlowPosition, getViewport, setViewport } =
+    useReactFlow();
   const mainRef = useRef<HTMLElement>(null);
   /** 오른쪽 버튼 선택 상자 (main 기준 좌표) */
   const [box, setBox] = useState<{
@@ -437,6 +438,37 @@ export function Canvas() {
       window.clearTimeout(later);
     };
   }, [fitRequest, fitView]);
+
+  // 속성 패널이 펼쳐져 캔버스가 좁아지면, 고른 카드가 가려지지 않게 그만큼 화면을 민다
+  useEffect(() => {
+    const main = mainRef.current;
+    if (!main) return;
+    let lastWidth = main.clientWidth;
+    const observer = new ResizeObserver(() => {
+      const width = main.clientWidth;
+      const shrank = width < lastWidth;
+      lastWidth = width;
+      if (!shrank) return;
+      const sel = useDiagramStore.getState().selection;
+      const id =
+        sel?.kind === "table" ? sel.name : sel?.kind === "note" ? `${NOTE_PREFIX}${sel.id}` : null;
+      if (id === null) return;
+      const el = main.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      const box = main.getBoundingClientRect();
+      const card = el.getBoundingClientRect();
+      const MARGIN = 24;
+      const overflow = card.right - (box.right - MARGIN);
+      if (overflow <= 0) return;
+      // 카드가 화면보다 넓으면 왼쪽 끝을 맞춘다
+      const shift = Math.min(overflow, card.left - (box.left + MARGIN));
+      if (shift <= 0) return;
+      const vp = getViewport();
+      void setViewport({ ...vp, x: vp.x - shift }, { duration: 200 });
+    });
+    observer.observe(main);
+    return () => observer.disconnect();
+  }, [getViewport, setViewport]);
 
   const isEmpty = document.tables.length === 0;
 

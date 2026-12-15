@@ -420,20 +420,24 @@ function syncChildRelationships(doc: ErdDocument, tableName: string): EditResult
   return ok(changed ? { ...doc, relationships } : doc);
 }
 
+/** 컬럼을 `to`번째 자리로 옮긴다 (사이의 컬럼은 한 칸씩 밀린다) */
 export function moveColumn(
   doc: ErdDocument,
   tableName: string,
   index: number,
-  delta: -1 | 1,
+  to: number,
 ): EditResult<{ index: number }> {
   const table = doc.tables.find((t) => t.name === tableName);
-  const target = index + delta;
-  if (!table || target < 0 || target >= table.columns.length) return fail(tr().edit.cannotMove);
+  const count = table?.columns.length ?? 0;
+  if (!table || index < 0 || index >= count || to < 0 || to >= count || to === index) {
+    return fail(tr().edit.cannotMove);
+  }
   const columns = [...table.columns];
-  [columns[index], columns[target]] = [columns[target]!, columns[index]!];
+  const [moved] = columns.splice(index, 1);
+  columns.splice(to, 0, moved!);
   return ok(
     mapTable(doc, tableName, (t) => ({ ...t, columns })),
-    { index: target },
+    { index: to },
   );
 }
 

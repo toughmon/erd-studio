@@ -194,7 +194,8 @@ export const ko = {
     relationshipTab: "관계 속성",
     agentTitle: "에이전트에게 말로 모델 수정 요청 (⌘K / Ctrl+K)",
     agent: "에이전트",
-    emptyTitle: "캔버스에서 테이블이나 관계선을 선택하세요.",
+    emptyTitle: "테이블이나 관계선을 고르면 이 자리에 속성이 열립니다.",
+    helpTitle: "사용법",
     help: [
       ["테이블 추가", "툴바 버튼"],
       [
@@ -258,6 +259,7 @@ export const ko = {
     columnComment: "컬럼 코멘트",
     columnCommentLabel: "코멘트",
     moveUp: "위로",
+    dragToReorder: "끌어서 순서 바꾸기 · 누르면 펼치기",
     moveDown: "아래로",
     deleteColumn: "컬럼 삭제",
     barker: "바커 읽기",

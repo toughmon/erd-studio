@@ -90,6 +90,25 @@ describe("컬럼 편집", () => {
         .slice(0, 2),
     ).toEqual(["email", "member_id"]);
     expect(moveColumn(sampleDoc, "member", 0, -1)).toMatchObject({ ok: false });
+    expect(moveColumn(sampleDoc, "member", 0, 0)).toMatchObject({ ok: false });
+  });
+
+  it("컬럼을 여러 칸 건너 옮기면 사이 컬럼이 한 칸씩 밀린다", () => {
+    const down = must(moveColumn(sampleDoc, "member", 0, 3));
+    expect(table(down.doc, "member").columns.map((c) => c.name)).toEqual([
+      "email",
+      "name",
+      "created_at",
+      "member_id",
+    ]);
+    expect(down.index).toBe(3);
+    const up = must(moveColumn(sampleDoc, "member", 3, 1));
+    expect(table(up.doc, "member").columns.map((c) => c.name)).toEqual([
+      "member_id",
+      "created_at",
+      "email",
+      "name",
+    ]);
   });
 });
 

@@ -191,7 +191,8 @@ export const en: Messages = {
     relationshipTab: "Relationship",
     agentTitle: "Ask the agent to change the model (⌘K / Ctrl+K)",
     agent: "Agent",
-    emptyTitle: "Select a table or a relationship line on the canvas.",
+    emptyTitle: "Select a table or a relationship line to open its properties here.",
+    helpTitle: "How to use",
     help: [
       ["Add a table", "toolbar button"],
       [
@@ -255,6 +256,7 @@ export const en: Messages = {
     columnComment: "Column comment",
     columnCommentLabel: "Comment",
     moveUp: "Up",
+    dragToReorder: "Drag to reorder · click to expand",
     moveDown: "Down",
     deleteColumn: "Delete column",
     barker: "Barker reading",

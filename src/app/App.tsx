@@ -1,6 +1,6 @@
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import { Minimize2, Scan } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { AgentPanel, useAgentDocumentReset } from "../agent/AgentPanel";
 import { useChatStore } from "../agent/chatStore";
 import { Canvas } from "../canvas/Canvas";
@@ -11,7 +11,7 @@ import { useLangSync, useT } from "../i18n";
 import { isWindowFullscreen, setUnsaved, setWindowFullscreen } from "../lib/ipc";
 import { useThemeSync } from "../lib/theme";
 import { useDiagramStore } from "../model/store";
-import { Inspector } from "../panels/Inspector";
+import { Inspector, inspectorHasContent } from "../panels/Inspector";
 import { TablePanel } from "../panels/TablePanel";
 import { AUTOSAVE_MS, autoSave, isEditableTarget, newFile, openFile, saveFile } from "./actions";
 import { ExportDialog } from "./ExportDialog";
@@ -49,10 +49,52 @@ export function App() {
   );
 }
 
+// ───── 마우스 버튼을 누르고 있는지 (카드를 끄는 동안 패널을 펼치지 않으려고) ─────
+let pointerHeld = false;
+const heldListeners = new Set<() => void>();
+function setHeld(held: boolean) {
+  if (pointerHeld === held) return;
+  pointerHeld = held;
+  heldListeners.forEach((l) => l());
+}
+function subscribeHeld(listener: () => void) {
+  if (heldListeners.size === 0) {
+    window.addEventListener("pointerdown", onHeldDown, true);
+    window.addEventListener("pointerup", onHeldUp, true);
+    window.addEventListener("pointercancel", onHeldUp, true);
+    window.addEventListener("blur", onHeldUp);
+  }
+  heldListeners.add(listener);
+  return () => {
+    heldListeners.delete(listener);
+    if (heldListeners.size > 0) return;
+    window.removeEventListener("pointerdown", onHeldDown, true);
+    window.removeEventListener("pointerup", onHeldUp, true);
+    window.removeEventListener("pointercancel", onHeldUp, true);
+    window.removeEventListener("blur", onHeldUp);
+  };
+}
+const onHeldDown = () => setHeld(true);
+const onHeldUp = () => setHeld(false);
+
+/**
+ * 속성 패널을 펼칠지. 고른 것이 생기면 펼치되, 카드를 누른 채 끄는 중이면 놓은 뒤에 펼친다
+ * (펼친 패널이 끌고 있는 카드를 덮지 않게). 한번 펼치면 고른 것이 없어질 때까지 둔다
+ */
+function useInspectorOpen(): boolean {
+  const hasContent = useDiagramStore((s) => inspectorHasContent(s.document, s.selection));
+  const held = useSyncExternalStore(subscribeHeld, () => pointerHeld);
+  const [open, setOpen] = useState(hasContent);
+  if (!hasContent && open) setOpen(false);
+  if (hasContent && !held && !open) setOpen(true);
+  return open && hasContent;
+}
+
 /** 편집 화면: 툴바 / (테이블 목록 · 캔버스 · 속성 패널) / 상태 표시줄 */
 function Editor() {
   const fullscreen = useDiagramStore((s) => s.fullscreen);
   const agentOpen = useChatStore((s) => s.open);
+  const inspectorOpen = useInspectorOpen();
   // 전체화면에서는 캔버스만 남긴다. 자리(순서)는 그대로 두어 캔버스가 다시 만들어지지 않게 한다
   return (
     <div
@@ -66,23 +108,30 @@ function Editor() {
           fullscreen
             ? "grid-cols-[minmax(0,1fr)]"
             : agentOpen
-              ? // 넓은 창에서는 속성 패널과 에이전트를 나란히 둔다 (대화하면서 속성을 본다)
-                "grid-cols-[260px_minmax(0,1fr)_360px] min-[1600px]:grid-cols-[260px_minmax(0,1fr)_min(600px,30vw)_360px]"
-              : // 속성 패널은 640px. 창이 좁으면 캔버스 자리를 남기도록 창 폭의 42%까지만
-                "grid-cols-[260px_minmax(0,1fr)_min(640px,42vw)]"
+              ? inspectorOpen
+                ? // 넓은 창에서는 속성 패널과 에이전트를 나란히 둔다 (대화하면서 속성을 본다)
+                  "grid-cols-[260px_minmax(0,1fr)_360px] min-[1600px]:grid-cols-[260px_minmax(0,1fr)_min(600px,30vw)_360px]"
+                : "grid-cols-[260px_minmax(0,1fr)_360px]"
+              : inspectorOpen
+                ? // 속성 패널은 640px. 창이 좁으면 캔버스 자리를 남기도록 창 폭의 42%까지만
+                  "grid-cols-[260px_minmax(0,1fr)_min(640px,42vw)]"
+                : // 고른 것이 없으면 아이콘 줄만
+                  "grid-cols-[260px_minmax(0,1fr)_44px]"
         }`}
       >
         {fullscreen ? null : <TablePanel />}
         <Canvas />
         {fullscreen ? null : agentOpen ? (
           <>
-            <div className="hidden min-h-0 min-w-0 min-[1600px]:grid">
-              <Inspector />
-            </div>
+            {inspectorOpen ? (
+              <div className="hidden min-h-0 min-w-0 min-[1600px]:grid">
+                <Inspector />
+              </div>
+            ) : null}
             <AgentPanel />
           </>
         ) : (
-          <Inspector />
+          <Inspector collapsed={!inspectorOpen} />
         )}
       </div>
       {fullscreen ? <FullscreenBar /> : <StatusBar />}
