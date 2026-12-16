@@ -54,7 +54,7 @@ export const ko = {
     offline: "오프라인",
     offlineNote:
       "로컬 파일만 사용합니다. SQL·JSON 가져오기와 에이전트 요청만 Claude Code를 거쳐 외부로 전송됩니다",
-    tagline: "사내용 오프라인 ERD 편집기 · MySQL · 바커 표기법",
+    tagline: "오프라인 ERD 편집기 · MySQL · 바커 표기법",
     newDiagram: "새 다이어그램",
     newDiagramDesc: "빈 캔버스에서 시작",
     openFile: "파일 열기",
@@ -417,7 +417,7 @@ export const ko = {
     shortHint: "빠진 테이블이 없는지 확인하세요.",
     externalTitle: "외부 전송 안내",
     externalBody:
-      " — 아래 내용은 Claude Code를 거쳐 Anthropic 서버로 전송됩니다. 사내 보안 정책상 외부로 보내도 되는 스키마만 가져오세요. 앱의 다른 기능은 계속 오프라인으로 동작합니다.",
+      " — 아래 내용은 Claude Code를 거쳐 Anthropic 서버로 전송됩니다. 외부로 보내도 되는 스키마만 가져오세요. 앱의 다른 기능은 계속 오프라인으로 동작합니다.",
     base: "기준",
     unsavedDiagram: "저장 안 된 다이어그램",
     baseTables: (n: number) => ` · 테이블 ${n}개`,

@@ -1,13 +1,13 @@
 #!/bin/bash
 # ERD Studio 최신 버전을 내려받아 /Applications에 설치한다.
-#   curl -fsSL https://raw.githubusercontent.com/toughmon/red-studio/main/scripts/install-mac.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/toughmon/erd-studio/main/scripts/install-mac.sh | bash
 #
 # curl로 받은 파일에는 macOS의 "인터넷에서 받은 파일" 표시가 붙지 않아,
 # Apple 공증이 없는 앱이어도 "열지 않음" 경고 없이 열린다.
 # 이미 설치돼 있으면 새 버전으로 바꾼다 (만든 ERD 파일은 건드리지 않는다).
 set -euo pipefail
 
-URL="https://github.com/toughmon/red-studio/releases/download/latest/ERD-Studio-mac.dmg"
+URL="https://github.com/toughmon/erd-studio/releases/download/latest/ERD-Studio-mac.dmg"
 APP="ERD Studio.app"
 DEST="/Applications/$APP"
 

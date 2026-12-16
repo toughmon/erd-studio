@@ -1,6 +1,8 @@
 # ERD Studio
 
-사내용 오프라인 ERD 편집기. Tauri 2(Rust) + React 19 + TypeScript로 만들고 Windows·macOS에 배포한다.
+오프라인 ERD 편집기. Tauri 2(Rust) + React 19 + TypeScript로 만들고 Windows·macOS에 배포한다.
+
+> **English** — ERD Studio is an offline desktop ERD (entity-relationship diagram) editor for MySQL, using Barker notation. You draw tables, columns and relationships on a canvas, save them as `.erd.json` project files, and export MySQL DDL or PNG images. It runs fully offline; only the optional SQL/JSON import and the agent chat go through the user's own Claude Code. Licensed under the [MIT License](LICENSE). See [Code signing policy](#code-signing-policy) and [Privacy](#privacy).
 
 - 기준 DBMS: MySQL
 - 표기법: 바커(Barker)
@@ -31,7 +33,7 @@ cd src-tauri && cargo deny check   # Rust 의존성 취약점·라이선스 점�
 
 ## 배포
 
-main에 push하면 CI가 검사를 통과한 뒤 설치 파일을 만들어 GitHub Releases의 [`latest`](https://github.com/toughmon/red-studio/releases/tag/latest)에 덮어 올린다 (10~20분). `v*` 태그를 push하면 그 이름의 릴리스를 따로 만든다.
+main에 push하면 CI가 검사를 통과한 뒤 설치 파일을 만들어 GitHub Releases의 [`latest`](https://github.com/toughmon/erd-studio/releases/tag/latest)에 덮어 올린다 (10~20분). `v*` 태그를 push하면 그 이름의 릴리스를 따로 만든다.
 
 빌드마다 버전이 올라간다: main push는 `0.1.<CI 실행 번호>`, `v*` 태그는 태그 버전. 앱 상태 표시줄 오른쪽에 `v버전 · 커밋`이 보인다. 설치 스크립트는 설치 전후 버전을 보여 주고, 앱이 닫히지 않거나 예전 버전이 그대로 남으면 크게 실패를 알린다.
 
@@ -39,12 +41,12 @@ main에 push하면 CI가 검사를 통과한 뒤 설치 파일을 만들어 GitH
 
 ```bash
 # macOS (터미널)
-curl -fsSL https://raw.githubusercontent.com/toughmon/red-studio/main/scripts/install-mac.sh | bash
+curl -fsSL https://raw.githubusercontent.com/toughmon/erd-studio/main/scripts/install-mac.sh | bash
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/toughmon/red-studio/main/scripts/install-windows.ps1 | iex
+irm https://raw.githubusercontent.com/toughmon/erd-studio/main/scripts/install-windows.ps1 | iex
 ```
 
 이 명령은 OS의 다운로드 검사를 거치지 않으므로, 이 저장소와 main에 push할 수 있는 사람을 믿는다는 전제다. 브라우저·메신저로 DMG를 받으면 macOS에서 "열지 않음"이 뜨는데, 이때는 시스템 설정 → 개인정보 보호 및 보안 → "그래도 열기"로 연다.
@@ -129,7 +131,7 @@ SQL 스크립트·JSON으로 ERD를 만드는 작업은 ACP(Agent Client Protoco
 **사용 조건 (사용자 PC)**
 
 - Claude Code가 설치돼 있고 로그인돼 있어야 한다 (터미널에서 `claude` 실행 → 로그인).
-- 어댑터: `claude-agent-acp`가 PATH에 있으면 그것을 쓰고, 없으면 `npx --yes @agentclientprotocol/claude-agent-acp@0.113.0`(버전 고정)을 실행한다. npx를 쓰려면 Node.js 22 이상이 필요하고, 처음 한 번 npm에서 내려받는다. 사내 배포에서는 어댑터를 미리 설치해 두는 것을 권장한다.
+- 어댑터: `claude-agent-acp`가 PATH에 있으면 그것을 쓰고, 없으면 `npx --yes @agentclientprotocol/claude-agent-acp@0.113.0`(버전 고정)을 실행한다. npx를 쓰려면 Node.js 22 이상이 필요하고, 처음 한 번 npm에서 내려받는다. 여러 PC에 배포할 때는 어댑터를 미리 설치해 두는 것을 권장한다.
 - macOS에서 Finder로 연 앱은 셸 PATH를 모르므로, 로그인 셸에 PATH만 물어 에이전트 실행에 쓴다.
 
 **보안 장치**
@@ -141,7 +143,7 @@ SQL 스크립트·JSON으로 ERD를 만드는 작업은 ACP(Agent Client Protoco
 - 원문은 지시문 안에서 경계 문자열로 감싸고 "데이터로만 다루라"고 지시한다(프롬프트 주입 완화). 결과는 어떤 경우에도 `validate.rs`를 통과해야 반영된다.
 - 끝나면 stdin을 닫고, 2초 안에 끝나지 않으면 프로세스 그룹째 종료한다.
 
-**외부 전송**: 원문(스키마)은 Claude Code를 거쳐 Anthropic 서버로 전송된다. "완전 오프라인" 원칙의 예외이므로 가져오기 창에 안내를 띄운다. 사내 보안 승인 범위를 확인하고 쓴다. 사용자의 Claude Code 설정(`~/.claude`)은 어댑터가 그대로 읽으므로, 사내 배포 시 관리형 설정으로 도구·MCP를 제한하는 것을 검토한다.
+**외부 전송**: 원문(스키마)은 Claude Code를 거쳐 Anthropic 서버로 전송된다. "완전 오프라인" 원칙의 예외이므로 가져오기 창에 안내를 띄운다. 외부로 보내도 되는 스키마인지 확인하고 쓴다. 사용자의 Claude Code 설정(`~/.claude`)은 어댑터가 그대로 읽으므로, 조직에 배포할 때는 관리형 설정으로 도구·MCP를 제한하는 것을 검토한다.
 
 **테스트**: `src-tauri/src/acp/testdata/fake_agent.mjs`는 모델 없이 ACP 규약만 흉내 내는 가짜 에이전트다. `cargo test`가 Node로 실행해 정상 변환, 권한 거절, 재요청, 로그인 오류, 비정상 종료, 취소를 확인한다 (Node가 없으면 건너뛴다).
 
@@ -169,3 +171,37 @@ SQL 스크립트·JSON으로 ERD를 만드는 작업은 ACP(Agent Client Protoco
 **외부 전송**: 요청과 문서의 테이블 구조(이름·타입·설명)가 Anthropic 서버로 전송된다. 패널에 안내를 띄운다.
 
 **테스트**: `fake_agent.mjs`의 `chat`·`chat-tool` 모드로 실시간 적용, 실패 명령 재요청, 세션 유지, 도구 사용 중단을 확인한다. 실제 Claude Code로 확인하려면 `cd src-tauri && cargo test real_agent -- --ignored --nocapture` (로그인·사용량 필요).
+
+## Code signing policy
+
+Windows installers of ERD Studio are signed for free through SignPath.
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- Signed artifacts are built only by the GitHub Actions workflow in this repository ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) from the source in this repository.
+- Every signing request is approved manually by an approver.
+- The product name in signed binaries is always "ERD Studio".
+
+Team roles:
+
+| Role                     | Members                                 |
+| ------------------------ | --------------------------------------- |
+| Committers and reviewers | [toughmon](https://github.com/toughmon) |
+| Approvers                | [toughmon](https://github.com/toughmon) |
+
+## Privacy
+
+This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
+The two features below send data only when the user runs them:
+
+- **SQL / JSON import**: the schema text the user pastes or opens is sent through the user's own Claude Code installation to Anthropic. The import dialog says so before sending.
+- **Agent chat**: the user's request and the table structure of the open document (names, types, descriptions) are sent the same way.
+
+If the ACP adapter (`claude-agent-acp`) is not installed, the first use of either feature downloads it from the npm registry with `npx`.
+
+These requests are governed by the user's own Claude Code account and [Anthropic's privacy policy](https://www.anthropic.com/legal/privacy). Without Claude Code installed, both features are unavailable and nothing is sent. All other features work offline and keep files on the user's computer.
+
+## License
+
+[MIT](LICENSE)

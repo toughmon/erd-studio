@@ -41,7 +41,7 @@
     "active": true,
     "targets": "all",
     "category": "DeveloperTool",
-    "shortDescription": "사내용 오프라인 ERD 편집기",
+    "shortDescription": "오프라인 ERD 편집기",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

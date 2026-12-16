@@ -50,7 +50,7 @@ export const en: Messages = {
     offline: "Offline",
     offlineNote:
       "Works with local files only. Only SQL/JSON import and agent requests are sent out through Claude Code",
-    tagline: "Offline ERD editor for internal use · MySQL · Barker notation",
+    tagline: "Offline ERD editor · MySQL · Barker notation",
     newDiagram: "New diagram",
     newDiagramDesc: "Start from a blank canvas",
     openFile: "Open file",

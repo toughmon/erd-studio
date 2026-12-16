@@ -1,8 +1,9 @@
 [package]
 name = "erd-studio"
 version = "0.1.0"
-description = "ERD Studio - 사내용 오프라인 ERD 편집기"
+description = "ERD Studio - 오프라인 ERD 편집기"
 authors = ["ERD Studio Team"]
+license = "MIT"
 edition = "2024"
 rust-version = "1.92"
 publish = false

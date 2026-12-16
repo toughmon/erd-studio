@@ -1,7 +1,7 @@
 //! ACP 에이전트(Claude Code 어댑터) 실행 방법 찾기.
 //!
 //! 실행 명령은 Rust에 고정한다. 화면(WebView)은 명령·인자·환경 변수를 넘길 수 없다.
-//! 1. `claude-agent-acp`가 PATH에 있으면 그대로 실행한다 (사내 배포 시 권장).
+//! 1. `claude-agent-acp`가 PATH에 있으면 그대로 실행한다 (여러 PC에 배포할 때 권장).
 //! 2. 없으면 `npx`로 버전을 고정한 어댑터 패키지를 실행한다 (처음 한 번 npm에서 내려받는다).
 
 use crate::i18n::pick;
