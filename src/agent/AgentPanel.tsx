@@ -110,7 +110,8 @@ export function AgentPanel() {
             }}
           />
         ) : (
-          <div className="space-y-3">
+          // 대화 글은 끌어서 골라 복사할 수 있게 한다 (앱 전체는 글자 선택을 막아 둔다)
+          <div className="cursor-text space-y-3 select-text">
             {items.map((item) =>
               item.role === "user" ? (
                 <UserMessage key={item.id} item={item} />
