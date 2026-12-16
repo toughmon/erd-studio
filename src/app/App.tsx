@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { AgentPanel, useAgentDocumentReset } from "../agent/AgentPanel";
 import { useChatStore } from "../agent/chatStore";
 import { Canvas } from "../canvas/Canvas";
-import { cardDragged, resetCardDragged } from "../canvas/dragFlag";
+import { wasDragged, resetDragged } from "../canvas/dragFlag";
 import { EntityInfoLayer } from "../canvas/EntityInfoLayer";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { NoticeToast } from "../components/NoticeToast";
@@ -76,12 +76,12 @@ function subscribeHeld(listener: () => void) {
   };
 }
 const onHeldDown = () => {
-  resetCardDragged();
+  resetDragged();
   setHeld(true);
 };
 const onHeldUp = () => {
   // 카드를 끌어 옮기다 골라진 것이면 그 선택으로는 패널을 펼치지 않는다 (클릭해야 펼친다)
-  if (cardDragged()) draggedSelection = useDiagramStore.getState().selection;
+  if (wasDragged()) draggedSelection = useDiagramStore.getState().selection;
   setHeld(false);
 };
 /** 끌어 옮기면서 골라진 선택. 이 선택이 그대로인 동안은 속성 패널을 펼치지 않는다 */

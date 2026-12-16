@@ -14,6 +14,7 @@ import type { Participation } from "../bindings/Participation";
 import { NODE_WIDTH } from "../model/layout";
 import { useT } from "../i18n";
 import { useDiagramStore } from "../model/store";
+import { markDragged } from "./dragFlag";
 import {
   anchorPoint,
   type End,
@@ -177,6 +178,7 @@ export const BarkerEdge = memo(function BarkerEdge({
     const dist = Math.hypot(e.clientX - start.client.x, e.clientY - start.client.y);
     if (!start.moved && dist < DRAG_THRESHOLD) return null;
     start.moved = true;
+    markDragged();
     return toFlow(e);
   };
   const finish = (e: PointerEvent<SVGElement>) => {

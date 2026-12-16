@@ -31,7 +31,7 @@ import {
   useDiagramStore,
 } from "../model/store";
 import { BarkerEdge, type BarkerEdgeType } from "./BarkerEdge";
-import { cardDragged, markCardDragged } from "./dragFlag";
+import { wasDragged, markDragged } from "./dragFlag";
 import { EntityNode, type EntityNodeType } from "./EntityNode";
 import { NoteNode, type NoteNodeType } from "./NoteNode";
 import { type Messages, useT } from "../i18n";
@@ -375,7 +375,7 @@ export function Canvas() {
         if (c.type === "select") selects.push(c);
         else if (c.type === "position" && c.dragging) {
           draggingIds.current.add(c.id);
-          markCardDragged();
+          markDragged();
         }
         // 끌기를 마쳤거나 화살표 키로 옮긴 위치 (끄는 중에는 dragging이 true)
         else if (c.type === "position" && c.dragging === false && c.position) {
@@ -508,7 +508,7 @@ export function Canvas() {
         onNodesChange={onNodesChange}
         onNodeClick={(event, node) => {
           // 끌기를 마친 뒤 따라오는 클릭(WebKit)은 무시한다. 다시 고르면 속성 패널이 펼쳐지므로
-          if (cardDragged()) return;
+          if (wasDragged()) return;
           // 관계 도구에서는 테이블만 고른다
           if (connectMode) {
             if (node.type === "entity") pickForRelationship(node.id);
@@ -522,7 +522,11 @@ export function Canvas() {
               : { kind: "table", name: node.id },
           );
         }}
-        onEdgeClick={(_, edge) => select({ kind: "relationship", index: Number(edge.id.slice(4)) })}
+        onEdgeClick={(_, edge) => {
+          // 선을 끌어 옮긴 뒤 따라오는 클릭은 무시한다 (클릭해야 속성 패널이 펼쳐진다)
+          if (wasDragged()) return;
+          select({ kind: "relationship", index: Number(edge.id.slice(4)) });
+        }}
         onPaneClick={() =>
           connectMode ? useDiagramStore.setState({ pendingParent: null }) : select(null)
         }
