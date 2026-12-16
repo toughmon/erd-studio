@@ -40,6 +40,38 @@ describe("MySQL DDL 내보내기", () => {
     expect(ddl).toContain(") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='회원';");
   });
 
+  it("생성 컬럼(AS (식))에는 NULL·NOT NULL·DEFAULT를 붙이지 않는다 (MariaDB 문법 오류 방지)", () => {
+    const ddl = toMySqlDdl(
+      doc({
+        tables: [
+          {
+            name: "delivery",
+            columns: [
+              { name: "id", type: "BIGINT", pk: true, nullable: false },
+              {
+                name: "open_return_key",
+                type: "BIGINT AS (IF(status = 'OPEN', id, NULL)) PERSISTENT",
+                nullable: true,
+                default: "0",
+              },
+              {
+                name: "full_key",
+                type: "VARCHAR(64) GENERATED ALWAYS AS (CONCAT(id)) STORED",
+                nullable: false,
+              },
+            ],
+          },
+        ],
+      }),
+    );
+    expect(ddl).toContain(
+      "`open_return_key` BIGINT AS (IF(status = 'OPEN', id, NULL)) PERSISTENT,",
+    );
+    expect(ddl).toContain("`full_key` VARCHAR(64) GENERATED ALWAYS AS (CONCAT(id)) STORED,");
+    expect(ddl).not.toMatch(/PERSISTENT NULL|STORED NOT NULL|DEFAULT 0/);
+    expect(ddl).toContain("`id` BIGINT NOT NULL,");
+  });
+
   it("외래 키: 참조 동작을 쓰고, 이름이 겹치면 번호를 붙인다", () => {
     const d = doc({
       tables: [

@@ -35,13 +35,26 @@ export function commentOf(item: { logicalName?: string; comment?: string }): str
   return comment || logical || null;
 }
 
+/**
+ * 생성 컬럼인지: 타입 칸에 `AS (식)` (또는 `GENERATED ALWAYS AS (식)`)이 들어 있다.
+ * 예: "VARCHAR(64) AS (CONCAT(a, b)) PERSISTENT"
+ */
+export function isGeneratedType(type: string): boolean {
+  return /\bAS\s*\(/i.test(type);
+}
+
 function columnDefinition(column: Column): string {
   const parts = [quoteIdent(column.name), column.type.trim()];
-  parts.push(column.pk || !column.nullable ? "NOT NULL" : "NULL");
-  if (column.default !== undefined && column.default.trim() !== "") {
-    parts.push(`DEFAULT ${column.default.trim()}`);
+  // 생성 컬럼에는 NULL·NOT NULL·DEFAULT·AUTO_INCREMENT를 붙이지 않는다.
+  // MariaDB는 PERSISTENT·VIRTUAL 뒤에 NULL이 오면 문법 오류이고, 값은 식이 정한다
+  const generated = isGeneratedType(column.type);
+  if (!generated) {
+    parts.push(column.pk || !column.nullable ? "NOT NULL" : "NULL");
+    if (column.default !== undefined && column.default.trim() !== "") {
+      parts.push(`DEFAULT ${column.default.trim()}`);
+    }
+    if (column.autoIncrement) parts.push("AUTO_INCREMENT");
   }
-  if (column.autoIncrement) parts.push("AUTO_INCREMENT");
   if (column.unique && !column.pk) parts.push("UNIQUE");
   const comment = commentOf(column);
   if (comment) parts.push(`COMMENT ${quoteString(comment)}`);
