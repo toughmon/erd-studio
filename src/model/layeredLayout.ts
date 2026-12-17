@@ -107,8 +107,7 @@ function dagreRanks(
   doc: ErdDocument,
   tables: Table[],
   ranker: Ranker,
-  tighten: boolean,
-): { rank: Map<string, number>; order: Map<string, number> } {
+): Ranks & { graph: graphlib.Graph } {
   const g = new graphlib.Graph();
   g.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 120, marginx: 0, marginy: 0, ranker });
   g.setDefaultEdgeLabel(() => ({}));
@@ -128,8 +127,11 @@ function dagreRanks(
     rank.set(t.name, xs.indexOf(Math.round(n.x)));
     order.set(t.name, n.y);
   }
-  return { rank: tighten ? tightRanks(g, rank) : rank, order };
+  return { rank, order, graph: g };
 }
+
+/** 단 배정과 각 단 안의 첫 순서(dagre가 놓은 y) */
+type Ranks = { rank: Map<string, number>; order: Map<string, number> };
 
 /**
  * 끝(자식 없는) 테이블은 부모 바로 다음 단으로, 시작(부모 없는) 테이블은 자식 바로 앞 단으로 당긴다.
@@ -270,11 +272,16 @@ export function layeredComponent(doc: ErdDocument, tables: Table[]): ComponentLa
   const seeds: ("dagre" | "current")[] = tables.every((t) => current[t.name])
     ? ["dagre", "current"]
     : ["dagre"];
-  // 끝 테이블을 부모 곁으로 당긴 단 배정도 함께 견준다
+  // 끝 테이블을 부모 곁으로 당긴 단 배정도 함께 견준다. 이미 해 본 단 배정은 건너뛴다
+  const tried = new Set<string>();
   for (const ranker of rankers) {
-    for (const tighten of [false, true]) {
+    const base = dagreRanks(doc, tables, ranker);
+    for (const rank of [base.rank, tightRanks(base.graph, base.rank)]) {
+      const key = tables.map((t) => rank.get(t.name)).join(",");
+      if (tried.has(key)) continue;
+      tried.add(key);
       for (const seed of seeds) {
-        const result = layeredWith(doc, tables, ranker, tighten, seed);
+        const result = layeredWith(doc, tables, { rank, order: base.order }, seed);
         if (!best || result.score < best.score) best = result;
       }
     }
@@ -290,14 +297,13 @@ function edgeCount(doc: ErdDocument, tables: Table[]): number {
 function layeredWith(
   doc: ErdDocument,
   tables: Table[],
-  ranker: Ranker,
-  tighten: boolean,
+  ranks: Ranks,
   seed: "dagre" | "current",
 ): { layout: ComponentLayout; score: number } {
   const byName = new Map<string, Table>();
   for (const t of tables) byName.set(t.name.toLowerCase(), t);
   const tableOf = (name: string) => byName.get(name.toLowerCase());
-  const { rank, order: dagreOrder } = dagreRanks(doc, tables, ranker, tighten);
+  const { rank, order: dagreOrder } = ranks;
   const rankCount = Math.max(...rank.values()) + 1;
 
   // ── 관계선과 통로 ──

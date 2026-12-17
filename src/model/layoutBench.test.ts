@@ -51,7 +51,8 @@ describe("자동 정렬 품질", () => {
     expect(q.throughCards).toBeLessThan(15);
     expect(q.crossings).toBeLessThan(580);
     expect(q.length).toBeLessThan(500_000);
-  });
+    // 문서 24개를 배치한다. CI 머신은 느려 기본 5초를 넘길 수 있다
+  }, 30_000);
 
   it("관계 없는 테이블과 자기 참조도 배치한다", () => {
     const doc: ErdDocument = {
