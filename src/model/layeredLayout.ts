@@ -43,6 +43,8 @@ const SEARCH_MS = 60;
 const LARGE_EDGES = 250;
 /** 이만큼 어긋난 선은 카드를 옮겨 곧게 편다 */
 const JOG = 20;
+/** 카드 테두리에 이만큼 붙어 지나는 선도 카드를 지나는 것으로 보고 피한다 */
+const HUG = 6;
 /** 같은 옆면으로 들어오는 선의 끝점 간격 */
 const END_SPACING = 12;
 /** 끝점을 카드 모서리에서 띄우는 거리 */
@@ -105,6 +107,7 @@ function dagreRanks(
   doc: ErdDocument,
   tables: Table[],
   ranker: Ranker,
+  tighten: boolean,
 ): { rank: Map<string, number>; order: Map<string, number> } {
   const g = new graphlib.Graph();
   g.setGraph({ rankdir: "LR", nodesep: 48, ranksep: 120, marginx: 0, marginy: 0, ranker });
@@ -125,7 +128,37 @@ function dagreRanks(
     rank.set(t.name, xs.indexOf(Math.round(n.x)));
     order.set(t.name, n.y);
   }
-  return { rank, order };
+  return { rank: tighten ? tightRanks(g, rank) : rank, order };
+}
+
+/**
+ * 끝(자식 없는) 테이블은 부모 바로 다음 단으로, 시작(부모 없는) 테이블은 자식 바로 앞 단으로 당긴다.
+ * 단 배정 방법에 따라 끝 테이블이 모두 맨 오른쪽 단에 몰리면 선이 여러 단을 건너 길게 늘어진다
+ */
+function tightRanks(g: graphlib.Graph, start: Map<string, number>): Map<string, number> {
+  const rank = new Map(start);
+  for (let pass = 0; pass < 4; pass++) {
+    let moved = false;
+    for (const v of g.nodes()) {
+      const parents = (g.predecessors(v) ?? []).map(String);
+      const children = (g.successors(v) ?? []).map(String);
+      let next = rank.get(v)!;
+      if (children.length === 0 && parents.length > 0) {
+        next = Math.max(...parents.map((p) => rank.get(p)!)) + 1;
+      } else if (parents.length === 0 && children.length > 0) {
+        next = Math.min(...children.map((c) => rank.get(c)!)) - 1;
+      }
+      if (next !== rank.get(v)) {
+        rank.set(v, next);
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  // 빈 단을 없애고 0부터 다시 센다
+  const used = [...new Set(rank.values())].sort((a, b) => a - b);
+  for (const [v, r] of rank) rank.set(v, used.indexOf(r));
+  return rank;
 }
 
 /**
@@ -224,7 +257,7 @@ function orderLanes(groups: LaneGroup[]): LaneGroup[] {
   return [...order.filter((g) => g.self), ...order.filter((g) => !g.self)];
 }
 
-/** 단 배정 방법 세 가지로 배치해 보고 실제 선 모양이 가장 나은 것을 고른다 */
+/** 단 배정 방법 세 가지(와 끝 테이블을 당긴 변형)로 배치해 보고 실제 선 모양이 가장 나은 것을 고른다 */
 export function layeredComponent(doc: ErdDocument, tables: Table[]): ComponentLayout {
   let best: { layout: ComponentLayout; score: number } | null = null;
   // 아주 큰 묶음은 시간이 오래 걸리지 않게 한 가지 방법만 쓴다
@@ -237,10 +270,13 @@ export function layeredComponent(doc: ErdDocument, tables: Table[]): ComponentLa
   const seeds: ("dagre" | "current")[] = tables.every((t) => current[t.name])
     ? ["dagre", "current"]
     : ["dagre"];
+  // 끝 테이블을 부모 곁으로 당긴 단 배정도 함께 견준다
   for (const ranker of rankers) {
-    for (const seed of seeds) {
-      const result = layeredWith(doc, tables, ranker, seed);
-      if (!best || result.score < best.score) best = result;
+    for (const tighten of [false, true]) {
+      for (const seed of seeds) {
+        const result = layeredWith(doc, tables, ranker, tighten, seed);
+        if (!best || result.score < best.score) best = result;
+      }
     }
   }
   return best!.layout;
@@ -255,12 +291,13 @@ function layeredWith(
   doc: ErdDocument,
   tables: Table[],
   ranker: Ranker,
+  tighten: boolean,
   seed: "dagre" | "current",
 ): { layout: ComponentLayout; score: number } {
   const byName = new Map<string, Table>();
   for (const t of tables) byName.set(t.name.toLowerCase(), t);
   const tableOf = (name: string) => byName.get(name.toLowerCase());
-  const { rank, order: dagreOrder } = dagreRanks(doc, tables, ranker);
+  const { rank, order: dagreOrder } = dagreRanks(doc, tables, ranker, tighten);
   const rankCount = Math.max(...rank.values()) + 1;
 
   // ── 관계선과 통로 ──
@@ -529,12 +566,15 @@ function layeredWith(
   };
 
   const score = (result: ComponentLayout): number => {
-    const q = layoutQuality({
-      ...doc,
-      tables,
-      layout: result.positions,
-      relationships: doc.relationships.map((r, i) => ({ ...r, route: routeOf(result, i) })),
-    });
+    const q = layoutQuality(
+      {
+        ...doc,
+        tables,
+        layout: result.positions,
+        relationships: doc.relationships.map((r, i) => ({ ...r, route: routeOf(result, i) })),
+      },
+      HUG,
+    );
     return (
       q.crossings * 10 +
       q.throughCards * 20 +

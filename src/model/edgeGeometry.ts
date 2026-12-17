@@ -137,9 +137,12 @@ function overlap(p: Segment, q: Segment): number {
   );
 }
 
-/** 구간이 카드 안을 지나는지 (테두리에 닿는 것은 빼고) */
-function throughRect(s: Segment, r: Rect): boolean {
-  const M = 1;
+/**
+ * 구간이 카드 안을 지나는지 (테두리에 닿는 것은 빼고).
+ * `hug`만큼 테두리 바깥으로 붙어 지나는 것도 지나는 것으로 본다
+ */
+function throughRect(s: Segment, r: Rect, hug = 0): boolean {
+  const M = hug > 0 ? -hug : 1;
   if (vertical(s)) {
     const x = s.a.x;
     return (
@@ -163,7 +166,7 @@ export type LayoutQuality = {
   crossings: number;
   /** 서로 다른 관계선이 같은 줄에 겹쳐 구별되지 않는 구간 수 (같은 부모로 모이는 끝 구간은 뺀다) */
   overlaps: number;
-  /** 관계선이 양 끝이 아닌 다른 카드를 지나가는 횟수 */
+  /** 관계선이 양 끝이 아닌 다른 카드를 지나가는 횟수 (`hug`를 주면 테두리에 바짝 붙어 지나는 것도) */
   throughCards: number;
   /** 서로 맞닿는 관계선 쌍: 같은 줄에 겹치는 구간이 있거나 끝점이 같은 곳 (가로지르는 교차는 crossings) */
   touches: number;
@@ -173,7 +176,11 @@ export type LayoutQuality = {
   length: number;
 };
 
-export function layoutQuality(doc: ErdDocument): LayoutQuality {
+/**
+ * `hug`(px)를 주면 카드 테두리 바깥 그 거리 안으로 지나는 선도 카드를 지나는 것으로 센다.
+ * 테두리를 따라 달리는 선은 테두리와 구별되지 않아 카드를 지나는 것만큼 읽기 어렵다
+ */
+export function layoutQuality(doc: ErdDocument, hug = 0): LayoutQuality {
   const edges = routeEdges(doc).map((e) => ({ ...e, segs: segments(e.points) }));
   const layout = doc.layout ?? {};
   const cards = doc.tables
@@ -193,7 +200,7 @@ export function layoutQuality(doc: ErdDocument): LayoutQuality {
     for (const s of e.segs) q.length += Math.abs(s.b.x - s.a.x) + Math.abs(s.b.y - s.a.y);
     for (const card of cards) {
       if (sameName(card.name, e.from) || sameName(card.name, e.to)) continue;
-      if (e.segs.some((s) => throughRect(s, card.rect))) q.throughCards += 1;
+      if (e.segs.some((s) => throughRect(s, card.rect, hug))) q.throughCards += 1;
     }
   }
   for (let i = 0; i < edges.length; i++) {
